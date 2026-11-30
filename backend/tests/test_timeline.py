@@ -38,3 +38,27 @@ def test_kiriman_hari_minggu_masuk_pekan_itu(folder):
 def test_tanpa_export_baca_dari_lk(folder, monkeypatch):
     monkeypatch.setattr(timeline, "baca", lambda: {"minggu": [], "dari": "lk"})
     assert timeline.hitung()["dari"] == "lk"
+
+
+def test_tambah_kegiatan_validasi():
+    import pytest
+
+    from app import timeline
+    with pytest.raises(ValueError):
+        timeline.tambah_kegiatan("Survey Cepat", "", "14/11/2026", "")  # bukan YYYY-MM-DD
+    with pytest.raises(ValueError):
+        timeline.tambah_kegiatan("Survey Cepat", "", "2026-11-16", "2026-11-14")  # selesai < mulai
+
+
+def test_seri_per_angkatan_dan_bimtek():
+    from datetime import datetime as dt
+    basis = {"pks": {"1": dt(2026, 9, 1), "2": dt(2026, 9, 8)}, "salur1": {"1": dt(2026, 9, 20)}}
+    tgl = {k: {} for k, _, _ in timeline.KOMPONEN}
+    tgl["lp"] = {"1": dt(2026, 9, 13, 20), "2": dt(2026, 9, 14, 8)}
+    s = timeline._seri(basis, tgl, {"1": "1", "2": "3"}, {"2": "B1"}, 4)
+    assert s["|"]["basis"]["pks"] == [2, 2, 2, 2]
+    assert s["|"]["komponen"]["lp"]["pks"] == [1, 2, 2, 2]
+    assert s["1|"]["komponen"]["lp"]["pks"] == [1, 1, 1, 1]
+    assert s["|B1"]["komponen"]["lp"]["pks"] == [0, 1, 1, 1]
+    assert s["|-"]["basis"]["salur1"] == [0, 1, 1, 1]  # salur 20 Sep -> Sep W2
+    assert s["1|-"]["komponen"]["lp"]["salur1"] == [0, 1, 1, 1]  # lp sebelum salur: ikut minggu salur

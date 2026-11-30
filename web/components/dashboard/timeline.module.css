@@ -90,3 +90,28 @@
   stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; box-shadow: inset 0 0 0 1px #bfe0cb; }
 .cek small { font-size: 10.5px; font-weight: 600; color: var(--ok-fg); }
 .cek:focus-visible svg { box-shadow: 0 0 0 2px var(--primary); }
+
+/* Judul Bulan & Minggu tetap terlihat saat tabel digulir (kartu jadi area gulir sendiri) */
+.kartu { max-height: calc(100vh - 140px); overflow: auto; }
+.bulan { position: sticky; top: 0; z-index: 2; background: var(--surface); height: 32px; box-sizing: border-box; }
+.minggu { position: sticky; top: 32px; z-index: 2; background: var(--surface); }
+.atas1, .atas2 { z-index: 3; }
+.atas1 { top: 0; height: 32px; box-sizing: border-box; }
+.atas2 { top: 32px; }
+
+/* Form kegiatan intervensi */
+.form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin: 10px 0; }
+.form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.form .lebar { flex: 1; min-width: 200px; }
+.form input, .form select { height: 34px; padding: 0 10px; border: 1px solid #d0d5dd; border-radius: 8px; background: #fff;
+  font: inherit; font-size: 13px; color: var(--ink); }
+.form button { height: 34px; padding: 0 14px; border: 1px solid var(--primary); border-radius: 8px; background: var(--primary);
+  color: #fff; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.form button:disabled { opacity: 0.5; cursor: default; }
+.hapus { border: none; background: none; color: var(--bad-fg, #b42318); font: inherit; font-size: 12.5px; cursor: pointer; padding: 0; }
+.hapus:disabled { opacity: 0.5; }
+
+/* Filter & pembagi (dropdown) */
+.pilih label { display: flex; align-items: center; gap: 6px; }
+.pilih select { height: 34px; padding: 0 10px; border: 1px solid #d0d5dd; border-radius: 8px; background: #fff;
+  font: inherit; font-size: 13px; color: var(--ink); }

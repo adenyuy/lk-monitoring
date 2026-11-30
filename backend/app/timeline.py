@@ -10,15 +10,21 @@ Pembagi dinamis: sekolah yang sudah PKS, atau sudah salur tahap 1, sampai akhir 
 
 Hasilnya (hanya angka, tanpa data sekolah) juga ditulis ke tab tersembunyi "Timeline" di LK supaya dashboard online
 dan laptop tanpa folder data bimtek ikut membacanya.
+
+Kegiatan intervensi selain Bimtek (Survei Cepat, Weekly Meeting, dst.) diinput dari halaman Timeline dan disimpan di tab
+"Intervensi Timeline" di LK (satu baris = satu kegiatan: Intervensi | Kegiatan | Mulai | Selesai | ID), jadi bisa juga
+diubah langsung di sheet.
 """
 
 import logging
+import secrets
 import threading
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import cutoff_baru, rekap_bimtek
+from . import cutoff_baru, lk_baru, rekap_bimtek
+from .sheets import cache
 
 MULAI = datetime(2026, 9, 7)  # Senin pertama September 2026
 BULAN = ("Sep", "Okt", "Nov")
@@ -34,6 +40,8 @@ KOMPONEN = (
 )
 
 TAB = "Timeline"
+TAB_KEG = "Intervensi Timeline"
+JUDUL_KEG = ["Intervensi", "Kegiatan", "Mulai", "Selesai", "ID"]
 TANDA = "timeline_v1"
 log = logging.getLogger(__name__)
 _cache: dict[str, Any] = {}
@@ -47,8 +55,9 @@ def _file() -> list[Path]:
 
 
 def baca() -> dict[str, Any] | None:
-    """Hasil terakhir dari tab Timeline di LK (dipakai dashboard online)."""
-    return rekap_bimtek.baca_json(TAB, TANDA, "lk2_timeline")
+    """Hasil terakhir dari tab Timeline di LK (dipakai dashboard online), ditambah kegiatan intervensi."""
+    data = rekap_bimtek.baca_json(TAB, TANDA, "lk2_timeline")
+    return {**data, "kegiatan": kegiatan()} if data else None
 
 
 def hitung() -> dict[str, Any]:
@@ -65,7 +74,7 @@ def hitung() -> dict[str, Any]:
     if _cache.get("tersimpan") != isi:
         _cache["tersimpan"] = isi
         threading.Thread(target=_simpan, args=(data,), daemon=True).start()
-    return data
+    return {**data, "kegiatan": kegiatan()}
 
 
 def _simpan(data: dict[str, Any]) -> None:
@@ -87,6 +96,59 @@ def _bimtek(minggu: list[dict[str, str]]) -> list[list[dict[str, str]]]:
             for m in minggu]
 
 
+KUNCI_SEMUA = "|"  # kunci seri: "<angkatan>|<kode bimtek>", kosong = semua; bimtek "-" = bukan peserta bimtek terjadwal
+
+
+def _peserta() -> dict[str, str]:
+    """{npsn: kode bimtek} hanya kelompok yang sudah dijadwalkan (belum dijadwalkan = bukan peserta)."""
+    try:
+        d = rekap_bimtek.folder()
+        return rekap_bimtek.baca_peserta(d, rekap_bimtek.baca_jadwal(d))[0]
+    except rekap_bimtek.RekapError:
+        return {}
+
+
+def _minggu_ke(t: datetime) -> int:
+    """Indeks minggu (0 = minggu pertama) tempat tanggal t mulai terhitung kumulatif."""
+    return max(0, (t - MULAI).days // 7)
+
+
+def _seri(basis: dict[str, dict[str, datetime]], tgl: dict[str, dict[str, datetime]], angkatan: dict[str, str],
+          peserta: dict[str, str], n_minggu: int) -> dict[str, dict[str, Any]]:
+    """Seri kumulatif per kombinasi filter angkatan x bimtek (termasuk "semua"). Tiap sekolah masuk ke 4 kombinasi:
+    semua|semua, angkatannya|semua, semua|bimteknya, angkatannya|bimteknya. Dihitung lewat histogram minggu."""
+    def kosong() -> dict[str, Any]:
+        return {"basis": {k: [0] * n_minggu for k in BASIS},
+                "komponen": {kode: {k: [0] * n_minggu for k in BASIS} for kode, _, _ in KOMPONEN}}
+
+    hist: dict[str, dict[str, Any]] = {}
+    for n in set().union(*basis.values()):
+        a, b = angkatan.get(n, ""), peserta.get(n, "-")
+        kunci = {KUNCI_SEMUA, f"{a}|", f"|{b}", f"{a}|{b}"} if a else {KUNCI_SEMUA, f"|{b}"}
+        tujuan = [hist.setdefault(k, kosong()) for k in kunci]
+        for k in BASIS:
+            if n not in basis[k]:
+                continue
+            wb = _minggu_ke(basis[k][n])
+            for h in tujuan:
+                if wb < n_minggu:
+                    h["basis"][k][wb] += 1
+            for kode, _, _ in KOMPONEN:
+                if n in tgl[kode] and (w := max(wb, _minggu_ke(tgl[kode][n]))) < n_minggu:
+                    for h in tujuan:
+                        h["komponen"][kode][k][w] += 1
+    hist.setdefault(KUNCI_SEMUA, kosong())
+
+    def kumulatif(s: list[int]) -> None:
+        for i in range(1, len(s)):
+            s[i] += s[i - 1]
+
+    for h in hist.values():
+        for s in (*h["basis"].values(), *(v for k in h["komponen"].values() for v in k.values())):
+            kumulatif(s)
+    return hist
+
+
 def _hitung_export() -> dict[str, Any]:
     files = _file()
     if not files:
@@ -97,9 +159,12 @@ def _hitung_export() -> dict[str, Any]:
 
     basis: dict[str, dict[str, datetime]] = {k: {} for k in BASIS}  # dari export terbaru
     tgl: dict[str, dict[str, datetime]] = {k: {} for k, _, _ in KOMPONEN}  # paling awal dari semua export
+    angkatan: dict[str, str] = {}  # dari export terbaru
     for f in files:
         df = cutoff_baru.baca(f.read_bytes(), f.name)
         npsn = [cutoff_baru.npsn(v) for v in df["NPSN"]]
+        if "Angkatan" in df.columns:
+            angkatan.update({n: str(v).replace("Angkatan", "").strip() for n, v in zip(npsn, df["Angkatan"]) if n})
         for k, kol in BASIS.items():
             if kol in df.columns:
                 basis[k] = {n: t for n, v in zip(npsn, df[kol]) if n and (t := rekap_bimtek._tgl(v))}
@@ -120,17 +185,77 @@ def _hitung_export() -> dict[str, Any]:
         # Kumulatif s.d. Minggu (batas = Senin berikutnya 00:00). Minggu yang belum mulai menurut data terbaru: kosong.
         batas.append(a + timedelta(days=7) if a <= data_per else None)
 
-    hasil_basis = {k: [None if b is None else sum(t < b for t in basis[k].values()) for b in batas] for k in BASIS}
-    komponen = []
-    for kode, label, _ in KOMPONEN:
-        per = {}
-        for k in BASIS:
-            per[k] = [None if b is None else sum(1 for n, t in tgl[kode].items() if t < b and n in basis[k]
-                                                 and basis[k][n] < b) for b in batas]
-        komponen.append({"kode": kode, "label": label, **per})
+    seri = _seri(basis, tgl, angkatan, _peserta(), len(batas))
+    jalan = sum(b is not None for b in batas)  # minggu yang belum mulai: kosong
+    for x in seri.values():
+        for s in (*x["basis"].values(), *(v for k in x["komponen"].values() for v in k.values())):
+            s[jalan:] = [None] * (len(s) - jalan)
+    semua = seri[KUNCI_SEMUA]
+    komponen = [{"kode": kode, "label": label, **semua["komponen"][kode]} for kode, label, _ in KOMPONEN]
+    try:
+        bimtek = [{"kode": j.kode, "tag": j.tag} for j in rekap_bimtek.baca_jadwal(rekap_bimtek.folder())]
+    except rekap_bimtek.RekapError:
+        bimtek = []
 
-    data = {"minggu": minggu, "basis": hasil_basis, "komponen": komponen,
+    data = {"minggu": minggu, "basis": semua["basis"], "komponen": komponen, "seri": seri,
+            "angkatan": sorted({a for a in angkatan.values() if a}, key=lambda a: (len(a), a)), "bimtek": bimtek,
             "data_per": data_per.isoformat(timespec="minutes"), "file": [f.name for f in files],
             "dibuat": datetime.now().isoformat(timespec="seconds")}
     _cache.update(kunci=kunci, data=data)
     return data
+
+
+# ---------- kegiatan intervensi (tab Intervensi Timeline) ----------
+
+def _tanggal(v: Any) -> date | None:
+    try:
+        return date.fromisoformat(str(v).strip()[:10])
+    except ValueError:
+        return None
+
+
+def kegiatan() -> list[dict[str, str]]:
+    """Semua kegiatan intervensi di tab Intervensi Timeline; baris tanpa tanggal sah dilewati. Di-cache 5 menit."""
+    def load() -> list[dict[str, str]]:
+        try:
+            v = lk_baru._ss().values_get(f"'{TAB_KEG}'!A2:E").get("values", [])
+        except Exception:  # noqa: BLE001 - tab belum ada / gagal dibaca: timeline tetap tampil tanpa kegiatan
+            return []
+        out = []
+        for r in v:
+            r = [str(x).strip() for x in r] + [""] * (5 - len(r))
+            a, b = _tanggal(r[2]), _tanggal(r[3]) or _tanggal(r[2])
+            if r[0] and a and b:
+                out.append({"intervensi": r[0], "kegiatan": r[1] or r[0], "mulai": a.isoformat(),
+                            "selesai": max(a, b).isoformat(), "id": r[4]})
+        return out
+
+    return cache.get("lk2_kegiatan", 300, load)
+
+
+def tambah_kegiatan(intervensi: str, nama: str, mulai: str, selesai: str) -> dict[str, str]:
+    a, b = _tanggal(mulai), _tanggal(selesai or mulai)
+    if not intervensi.strip() or not a or not b:
+        raise ValueError("Intervensi dan tanggal mulai wajib diisi (format YYYY-MM-DD).")
+    if b < a:
+        raise ValueError("Tanggal selesai tidak boleh sebelum tanggal mulai.")
+    ss = lk_baru._ss()
+    if TAB_KEG not in [w.title for w in ss.worksheets()]:
+        ss.add_worksheet(TAB_KEG, rows=200, cols=len(JUDUL_KEG))
+        ss.values_update(f"'{TAB_KEG}'!A1", params={"valueInputOption": "RAW"}, body={"values": [JUDUL_KEG]})
+    baris = [intervensi.strip(), nama.strip() or intervensi.strip(), a.isoformat(), b.isoformat(), secrets.token_hex(4)]
+    ss.values_append(f"'{TAB_KEG}'!A1", params={"valueInputOption": "RAW", "insertDataOption": "INSERT_ROWS"},
+                     body={"values": [baris]})
+    cache.drop("lk2_kegiatan")
+    return dict(zip(("intervensi", "kegiatan", "mulai", "selesai", "id"), baris))
+
+
+def hapus_kegiatan(id_: str) -> None:
+    ss = lk_baru._ss()
+    v = ss.values_get(f"'{TAB_KEG}'!E1:E").get("values", [])
+    i = next((i for i, r in enumerate(v) if i > 0 and r and r[0] == id_), None)
+    if i is None:
+        raise ValueError("Kegiatan tidak ditemukan (mungkin sudah dihapus).")
+    ss.batch_update({"requests": [{"deleteDimension": {"range": {
+        "sheetId": ss.worksheet(TAB_KEG).id, "dimension": "ROWS", "startIndex": i, "endIndex": i + 1}}}]})
+    cache.drop("lk2_kegiatan")

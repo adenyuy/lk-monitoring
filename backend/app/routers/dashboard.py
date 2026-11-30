@@ -12,6 +12,7 @@ from collections import Counter, defaultdict
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 
 from .. import bimtek_lap, cutoff_baru, komunikasi, lk_baru, ranking, rekap_bimtek, schedule, timeline, todo
 from ..access import Access
@@ -420,13 +421,50 @@ def bimtek_hitung(acc: Access = Depends(require_access)) -> dict[str, Any]:
     return rekap_bimtek.status()
 
 
+def _boleh_ubah(acc: Access) -> bool:
+    return acc.admin or acc.has("cutoff")
+
+
 @router.get("/timeline")
-def timeline_(_: Access = Depends(require_access)) -> dict[str, Any]:
+def timeline_(acc: Access = Depends(require_access)) -> dict[str, Any]:
     """Timeline mingguan Sep–Nov per komponen LK, dari file export di folder data bimtek laptop ini."""
     try:
-        return timeline.hitung()
+        return {**timeline.hitung(), "bisa_ubah": _boleh_ubah(acc)}
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
+
+
+class KegiatanReq(BaseModel):
+    intervensi: str = Field(min_length=1, max_length=80)
+    kegiatan: str = Field("", max_length=160)
+    mulai: str = Field(min_length=10, max_length=10)
+    selesai: str = Field("", max_length=10)
+
+
+@router.post("/timeline/kegiatan")
+def kegiatan_tambah(req: KegiatanReq, acc: Access = Depends(require_access)) -> dict[str, Any]:
+    """Tambah kegiatan intervensi (tab Intervensi Timeline di LK). Admin / petugas cutoff saja."""
+    if not _boleh_ubah(acc):
+        raise HTTPException(403, "Hanya admin / petugas cutoff yang bisa mengubah kegiatan intervensi.")
+    try:
+        return timeline.tambah_kegiatan(req.intervensi, req.kegiatan, req.mulai, req.selesai)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    except Exception as e:
+        raise HTTPException(502, f"LK tidak bisa ditulis: {e}") from e
+
+
+@router.delete("/timeline/kegiatan/{id_}")
+def kegiatan_hapus(id_: str, acc: Access = Depends(require_access)) -> dict[str, Any]:
+    if not _boleh_ubah(acc):
+        raise HTTPException(403, "Hanya admin / petugas cutoff yang bisa mengubah kegiatan intervensi.")
+    try:
+        timeline.hapus_kegiatan(id_)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    except Exception as e:
+        raise HTTPException(502, f"LK tidak bisa ditulis: {e}") from e
+    return {"ok": True}
 
 
 @router.get("/ranking")
