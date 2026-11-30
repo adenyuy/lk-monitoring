@@ -5,8 +5,8 @@ import pytest
 from app import cutoff_baru, rekap_bimtek, timeline
 
 # Kolom wajib export diletakkan sesudah 4 kolom yang dipakai, diisi "x" (pemisah ";" harus tertebak).
-LAIN = [k for k in cutoff_baru.WAJIB if k != "NPSN"]
-JUDUL = ";".join(["NPSN", "Tanggal PKS", "Tanggal Salur Tahap 1", "Pendahuluan - Tgl Kirim", *LAIN]) + "\n"
+LAIN = [k for k in cutoff_baru.WAJIB if k not in ("NPSN", "Angkatan")]
+JUDUL = ";".join(["NPSN", "Tanggal PKS", "Tanggal Salur Tahap 1", "Pendahuluan - Tgl Kirim", "Angkatan", *LAIN]) + "\n"
 
 
 @pytest.fixture
@@ -22,9 +22,10 @@ def folder(tmp_path, monkeypatch):
 def test_kiriman_hari_minggu_masuk_pekan_itu(folder):
     d, _ = folder
     baris = (
-        "1;01/09/2026;;13/09/2026 20:00",  # Minggu 13 Sep -> Sep W1 (7–13 Sep)
-        "2;01/09/2026;;14/09/2026 08:00",  # Senin 14 Sep -> Sep W2
-        "3;21/09/2026;;",                  # PKS Senin 21 Sep (Sep W3): pembagi naik
+        "1;01/09/2026;;13/09/2026 20:00;Angkatan 1",  # Minggu 13 Sep -> Sep W1 (7–13 Sep)
+        "2;01/09/2026;;14/09/2026 08:00;Angkatan 3",  # Senin 14 Sep -> Sep W2
+        "3;21/09/2026;;;Angkatan 2",                  # PKS Senin 21 Sep (Sep W3): pembagi naik
+        "4;01/09/2026;;01/09/2026;Angkatan 4",        # angkatan 4 tidak dihitung
     )
     (d / "2-terbaru" / "Export_Uji_20261124_090000.csv").write_text(
         JUDUL + "".join(r + ";x" * len(LAIN) + "\n" for r in baris), encoding="utf-8")
@@ -55,10 +56,14 @@ def test_seri_per_angkatan_dan_bimtek():
     basis = {"pks": {"1": dt(2026, 9, 1), "2": dt(2026, 9, 8)}, "salur1": {"1": dt(2026, 9, 20)}}
     tgl = {k: {} for k, _, _ in timeline.KOMPONEN}
     tgl["lp"] = {"1": dt(2026, 9, 13, 20), "2": dt(2026, 9, 14, 8)}
-    s = timeline._seri(basis, tgl, {"1": "1", "2": "3"}, {"2": "B1"}, 4)
+    basis["pks"]["9"] = dt(2026, 9, 1)  # angkatan 4: dilewati
+    s = timeline._seri(basis, tgl, {"1": "1", "2": "3", "9": "4"}, {"2": "B1"}, 4)
+    assert s["3|B1"]["komponen"]["lp"]["pks"] == [0, 1, 1, 1]  # angkatan x kelompok
+    assert "|B1" in s and "1|B1" not in s
     assert s["|"]["basis"]["pks"] == [2, 2, 2, 2]
     assert s["|"]["komponen"]["lp"]["pks"] == [1, 2, 2, 2]
     assert s["1|"]["komponen"]["lp"]["pks"] == [1, 1, 1, 1]
-    assert s["|B1"]["komponen"]["lp"]["pks"] == [0, 1, 1, 1]
-    assert s["|-"]["basis"]["salur1"] == [0, 1, 1, 1]  # salur 20 Sep -> Sep W2
-    assert s["1|-"]["komponen"]["lp"]["salur1"] == [0, 1, 1, 1]  # lp sebelum salur: ikut minggu salur
+    assert s["|undang"]["komponen"]["lp"]["pks"] == [0, 1, 1, 1]
+    assert s["|tidak"]["basis"]["salur1"] == [0, 1, 1, 1]  # salur 20 Sep -> Sep W2
+    assert s["1|tidak"]["komponen"]["lp"]["salur1"] == [0, 1, 1, 1]  # lp sebelum salur: ikut minggu salur
+    assert "4|" not in s

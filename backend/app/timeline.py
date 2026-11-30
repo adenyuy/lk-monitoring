@@ -6,7 +6,10 @@ Export hanya menyimpan tanggal kiriman/reviu TERAKHIR, jadi per sekolah dipakai 
 progres tidak punya riwayat tanggal di export, jadi tidak ikut.
 
 Minggu = Senin–Minggu, W1 tiap bulan = Senin pertama bulan itu: 7 Sep, 5 Okt, 2 Nov (tepat 12 minggu berurutan).
-Pembagi dinamis: sekolah yang sudah PKS, atau sudah salur tahap 1, sampai akhir minggu itu.
+Hanya angkatan 1-3. Pembagi dinamis sampai akhir minggu itu: Lap. Pendahuluan dibagi sekolah yang sudah PKS (boleh
+disusun sebelum salur), komponen lain dibagi sekolah yang sudah salur tahap 1 (PEMBAGI).
+Tiap komponen punya 3 seri: semua sekolah, peserta Bimtek Pelaporan yang sudah dijadwalkan (semua atau satu kelompok),
+dan yang tidak diundang bimtek terjadwal.
 
 Hasilnya (hanya angka, tanpa data sekolah) juga ditulis ke tab tersembunyi "Timeline" di LK supaya dashboard online
 dan laptop tanpa folder data bimtek ikut membacanya.
@@ -96,16 +99,29 @@ def _bimtek(minggu: list[dict[str, str]]) -> list[list[dict[str, str]]]:
             for m in minggu]
 
 
-KUNCI_SEMUA = "|"  # kunci seri: "<angkatan>|<kode bimtek>", kosong = semua; bimtek "-" = bukan peserta bimtek terjadwal
+# Kunci seri: "<angkatan>|<kelompok>", kosong = semua. Kelompok: "undang" = peserta Bimtek Pelaporan yang sudah
+# dijadwalkan (B1, B2, ...; yang belum dijadwalkan seperti Lap 5 belum dihitung), kode kelompok (mis. "B2") = peserta
+# kelompok itu, "tidak" = tidak diundang bimtek yang sudah dijadwalkan.
+KUNCI_SEMUA = "|"
+ANGKATAN = ("1", "2", "3")  # timeline khusus angkatan 1-3; angkatan lain tidak dihitung sama sekali
+PEMBAGI = {kode: "pks" if kode == "lp" else "salur1" for kode, _, _ in KOMPONEN}  # Lap. Pendahuluan boleh sebelum salur
 
 
 def _peserta() -> dict[str, str]:
-    """{npsn: kode bimtek} hanya kelompok yang sudah dijadwalkan (belum dijadwalkan = bukan peserta)."""
+    """{npsn: kode kelompok bimtek} hanya kelompok yang sudah dijadwalkan (jadwal_bimtek.csv bertanggal)."""
     try:
         d = rekap_bimtek.folder()
         return rekap_bimtek.baca_peserta(d, rekap_bimtek.baca_jadwal(d))[0]
     except rekap_bimtek.RekapError:
         return {}
+
+
+def _jadwal() -> list[dict[str, str]]:
+    """Kelompok bimtek yang sudah dijadwalkan (pilihan filter)."""
+    try:
+        return [{"kode": j.kode, "tag": j.tag} for j in rekap_bimtek.baca_jadwal(rekap_bimtek.folder())]
+    except rekap_bimtek.RekapError:
+        return []
 
 
 def _minggu_ke(t: datetime) -> int:
@@ -115,16 +131,19 @@ def _minggu_ke(t: datetime) -> int:
 
 def _seri(basis: dict[str, dict[str, datetime]], tgl: dict[str, dict[str, datetime]], angkatan: dict[str, str],
           peserta: dict[str, str], n_minggu: int) -> dict[str, dict[str, Any]]:
-    """Seri kumulatif per kombinasi filter angkatan x bimtek (termasuk "semua"). Tiap sekolah masuk ke 4 kombinasi:
-    semua|semua, angkatannya|semua, semua|bimteknya, angkatannya|bimteknya. Dihitung lewat histogram minggu."""
+    """Seri kumulatif per kombinasi (semua / angkatannya) x (semua / kelompok-kelompoknya). Peserta masuk "undang" dan
+    kode kelompoknya, bukan peserta masuk "tidak". Dihitung lewat histogram minggu. Sekolah di luar ANGKATAN dilewati."""
     def kosong() -> dict[str, Any]:
         return {"basis": {k: [0] * n_minggu for k in BASIS},
                 "komponen": {kode: {k: [0] * n_minggu for k in BASIS} for kode, _, _ in KOMPONEN}}
 
     hist: dict[str, dict[str, Any]] = {}
     for n in set().union(*basis.values()):
-        a, b = angkatan.get(n, ""), peserta.get(n, "-")
-        kunci = {KUNCI_SEMUA, f"{a}|", f"|{b}", f"{a}|{b}"} if a else {KUNCI_SEMUA, f"|{b}"}
+        a = angkatan.get(n, "")
+        if a not in ANGKATAN:
+            continue
+        kel = ("", "undang", peserta[n]) if n in peserta else ("", "tidak")
+        kunci = {f"{x}|{g}" for x in ("", a) for g in kel}
         tujuan = [hist.setdefault(k, kosong()) for k in kunci]
         for k in BASIS:
             if n not in basis[k]:
@@ -192,13 +211,8 @@ def _hitung_export() -> dict[str, Any]:
             s[jalan:] = [None] * (len(s) - jalan)
     semua = seri[KUNCI_SEMUA]
     komponen = [{"kode": kode, "label": label, **semua["komponen"][kode]} for kode, label, _ in KOMPONEN]
-    try:
-        bimtek = [{"kode": j.kode, "tag": j.tag} for j in rekap_bimtek.baca_jadwal(rekap_bimtek.folder())]
-    except rekap_bimtek.RekapError:
-        bimtek = []
-
     data = {"minggu": minggu, "basis": semua["basis"], "komponen": komponen, "seri": seri,
-            "angkatan": sorted({a for a in angkatan.values() if a}, key=lambda a: (len(a), a)), "bimtek": bimtek,
+            "angkatan": list(ANGKATAN), "pembagi": PEMBAGI, "bimtek": _jadwal(),
             "data_per": data_per.isoformat(timespec="minutes"), "file": [f.name for f in files],
             "dibuat": datetime.now().isoformat(timespec="seconds")}
     _cache.update(kunci=kunci, data=data)

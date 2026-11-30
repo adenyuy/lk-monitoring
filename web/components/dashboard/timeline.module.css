@@ -40,8 +40,6 @@
 .titik::after { content: ""; position: absolute; inset: -8px; }
 .titik em { opacity: 1; }
 
-.pembagi { text-align: center; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; padding: 8px 0;
-  border-left: 1px solid var(--line-soft); }
 
 .catatan { font-size: 12.5px; color: var(--muted); max-width: 900px; }
 
@@ -111,7 +109,14 @@
 .hapus { border: none; background: none; color: var(--bad-fg, #b42318); font: inherit; font-size: 12.5px; cursor: pointer; padding: 0; }
 .hapus:disabled { opacity: 0.5; }
 
-/* Filter & pembagi (dropdown) */
+/* Filter (dropdown) */
 .pilih label { display: flex; align-items: center; gap: 6px; }
 .pilih select { height: 34px; padding: 0 10px; border: 1px solid #d0d5dd; border-radius: 8px; background: #fff;
   font: inherit; font-size: 13px; color: var(--ink); }
+
+/* Legenda 3 garis + tooltip per garis */
+.legenda { display: flex; flex-wrap: wrap; gap: 6px 16px; list-style: none; margin: 0 0 8px; padding: 0; font-size: 12.5px; color: var(--ink-2); }
+.legenda li, .tipGaris dt { display: flex; align-items: center; gap: 6px; }
+.legenda i, .tipGaris i { width: 14px; height: 3px; border-radius: 2px; flex: none; }
+.tip .tipGaris { margin-top: 6px; gap: 6px 12px; }
+.tipGaris dd small { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }

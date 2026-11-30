@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { api, post } from "@/lib/api";
 import { Notice, Spinner } from "@/components/ui";
 import d from "./dashboard.module.css";
@@ -13,9 +13,12 @@ type Timeline = {
   minggu: { bulan: string; w: string; mulai: string; selesai: string }[];
   basis: Record<Basis, Seri>;
   komponen: ({ kode: string; label: string } & Record<Basis, Seri>)[];
-  /** Seri per filter "<angkatan>|<kode bimtek>" ("" = semua, bimtek "-" = bukan peserta). */
+  /** Seri per "<angkatan>|<kelompok>" ("" = semua; kelompok "undang" = diundang Bimtek Pelaporan, "tidak" = tidak). */
   seri?: Record<string, { basis: Record<Basis, Seri>; komponen: Record<string, Record<Basis, Seri>> }>;
   angkatan?: string[];
+  /** Pembagi tetap per komponen: Lap. Pendahuluan = sudah PKS, lainnya = sudah salur tahap 1. */
+  pembagi?: Record<string, Basis>;
+  /** Kelompok Bimtek Pelaporan yang sudah dijadwalkan (pilihan filter). */
   bimtek?: { kode: string; tag: string }[];
   data_per: string;
   file: string[];
@@ -40,10 +43,14 @@ const AKSI = [
 ];
 const KUNCI_URUT = "lkm-timeline-urutan";
 
-const BASIS: { kode: Basis; label: string }[] = [
-  { kode: "pks", label: "Sudah PKS" },
-  { kode: "salur1", label: "Sudah salur tahap 1" },
+// Tiga garis per komponen (warna kategorikal tetap, lolos cek CVD; identitas juga lewat legenda + tabel)
+const GARIS = [
+  { kode: "", label: "Semua sekolah", warna: "#257de0" },
+  { kode: "undang", label: "Diundang Bimtek Pelaporan", warna: "#f47230" },
+  { kode: "tidak", label: "Tidak diundang bimtek", warna: "#00b894" },
 ];
+// Urutan gambar garis (terakhir = paling atas): garis peserta putus-putus di atas "semua" supaya tetap terlihat bila berimpit
+const URUT_GARIS = ["tidak", "", "undang"];
 
 const angka = (n: number) => n.toLocaleString("id-ID");
 const persen = (p: number) => `${p.toLocaleString("id-ID", { maximumFractionDigits: 1 })}%`;
@@ -53,7 +60,6 @@ const tgl = (t: string) => new Date(t).toLocaleDateString("id-ID", { day: "numer
 export function TimelineView() {
   const [data, setData] = useState<Timeline | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [basis, setBasis] = useState<Basis>("pks");
   const [ang, setAng] = useState("");
   const [bt, setBt] = useState("");
   const [hover, setHover] = useState<{ kode: string; i: number } | null>(null);
@@ -101,13 +107,25 @@ export function TimelineView() {
   if (error) return <Notice tone="bad" title="Timeline tidak bisa dimuat">{error}</Notice>;
   if (!data) return <div className={d.loading}><Spinner label="Memuat" /> Menghitung timeline dari file export…</div>;
 
-  // Seri sesuai filter; kombinasi tanpa sekolah = kosong. JSON lama (tanpa seri) hanya punya "semua".
-  const kunci = `${ang}|${bt}`;
-  const seri = data.seri?.[kunci];
+  // Seri per garis sesuai filter angkatan; kombinasi tanpa sekolah = kosong. JSON lama (tanpa seri) hanya punya "semua".
   const kosong: Seri = data.minggu.map(() => null);
-  const pembagi = seri ? seri.basis[basis] : kunci === "|" ? data.basis[basis] : kosong;
-  const nilai = (k: Timeline["komponen"][number]): Seri =>
-    seri ? seri.komponen[k.kode]?.[basis] ?? kosong : kunci === "|" ? k[basis] : kosong;
+  const tagBt = data.bimtek?.find((b) => b.kode === bt)?.tag;
+  // Garis oranye = semua peserta bimtek terjadwal, atau satu kelompok bila filter Bimtek Pelaporan dipilih
+  const garis = (data.seri ? GARIS : GARIS.slice(0, 1)).map((g) =>
+    g.kode === "undang" && tagBt ? { ...g, kunci: bt, label: `Peserta ${tagBt}` } : { ...g, kunci: g.kode });
+  const basisDari = (kode: string): Basis => data.pembagi?.[kode] ?? (kode === "lp" ? "pks" : "salur1");
+  const pembagiDari = (g: string, b: Basis): Seri => {
+    const x = data.seri?.[`${ang}|${g}`];
+    return x ? x.basis[b] : !data.seri && !ang && !g ? data.basis[b] : kosong;
+  };
+  const hitung = (k: Timeline["komponen"][number], g: string) => {
+    const b = basisDari(k.kode);
+    const x = data.seri?.[`${ang}|${g}`];
+    const v = x ? x.komponen[k.kode]?.[b] ?? kosong : !data.seri && !ang && !g ? k[b] : kosong;
+    const pb = pembagiDari(g, b);
+    const p = v.map((n, i) => (n == null || !pb[i] ? null : (n / pb[i]!) * 100));
+    return { v, pb, p };
+  };
   const bulan = data.minggu.filter((_, i) => i % 4 === 0).map((m) => m.bulan);
 
   // Baris intervensi: bawaan + nama intervensi baru dari kegiatan. Kode baris baru = namanya.
@@ -140,32 +158,31 @@ export function TimelineView() {
             <>
               <label>Angkatan
                 <select value={ang} onChange={(e) => setAng(e.target.value)}>
-                  <option value="">Semua</option>
+                  <option value="">Semua (1–3)</option>
                   {(data.angkatan ?? []).map((a) => <option key={a} value={a}>Angkatan {a}</option>)}
                 </select>
               </label>
-              <label>Bimtek Pelaporan
-                <select value={bt} onChange={(e) => setBt(e.target.value)}>
-                  <option value="">Semua</option>
-                  {(data.bimtek ?? []).map((b) => <option key={b.kode} value={b.kode}>{b.tag}</option>)}
-                  <option value="-">Bukan peserta</option>
-                </select>
-              </label>
+              {!!data.bimtek?.length && (
+                <label>Bimtek Pelaporan
+                  <select value={bt} onChange={(e) => setBt(e.target.value)}>
+                    <option value="">Semua peserta</option>
+                    {data.bimtek.map((b) => <option key={b.kode} value={b.kode}>{b.tag}</option>)}
+                  </select>
+                </label>
+              )}
             </>
           )}
-          <label>Pembagi
-            <select value={basis} onChange={(e) => setBasis(e.target.value as Basis)}>
-              {BASIS.map((b) => <option key={b.kode} value={b.kode}>{b.label}</option>)}
-            </select>
-          </label>
         </div>
       </div>
 
       <section className={d.card}>
         <div className={d.cardHead}>
           <h2>Timeline per komponen LK</h2>
-          <span>Pembagi: {BASIS.find((b) => b.kode === basis)!.label} · arahkan kursor ke grafik untuk detail</span>
+          <span>Angkatan 1–3 · pembagi Lap. Pendahuluan = sudah PKS, lainnya = sudah salur tahap 1 · arahkan kursor ke grafik untuk detail</span>
         </div>
+        <ul className={s.legenda}>
+          {garis.map((g) => <li key={g.kode}><i style={{ background: g.kode === "undang" ? `repeating-linear-gradient(90deg, ${g.warna} 0 5px, transparent 5px 8px)` : g.warna }} />{g.label}</li>)}
+        </ul>
         <div className={s.kartu}>
         <div className={s.grid}>
           <div className={`${s.sudut} ${s.atas1}`}><b>Bulan</b><small>2026</small></div>
@@ -178,59 +195,57 @@ export function TimelineView() {
           ))}
 
           {data.komponen.map((k) => {
-            const p = nilai(k).map((v, i) => (v == null || !pembagi[i] ? null : (v / pembagi[i]!) * 100));
-            const titik = p.map((v, i) => (v == null ? null : { x: ((i + 0.5) / 12) * 100, y: 100 - v, v, i })).filter((t) => t !== null);
-            const akhir = titik[titik.length - 1];
+            const per = garis.map((g) => ({ ...g, ...hitung(k, g.kunci) }));
+            const titikDari = (p: (number | null)[]) =>
+              p.map((v, i) => (v == null ? null : { x: ((i + 0.5) / 12) * 100, y: 100 - v, v, i })).filter((t) => t !== null);
+            const utama = titikDari(per[0].p);
+            const akhir = utama[utama.length - 1];
             const h = hover?.kode === k.kode ? hover.i : null;
             return (
               <div key={k.kode} className={s.baris}>
                 <div className={s.label}>
                   <b>{k.label}</b>
-                  {akhir && <span>{persen(akhir.v)} · {angka(nilai(k)[akhir.i]!)} sekolah</span>}
+                  {akhir && <span>{persen(akhir.v)} · {angka(per[0].v[akhir.i]!)} sekolah</span>}
                 </div>
                 <div className={s.plot} onMouseLeave={() => setHover(null)}>
                   {h !== null && <span className={s.sorot} style={{ left: `${(h / 12) * 100}%` }} />}
                   <span className={s.y100}>100%</span><span className={s.y0}>0</span>
                   <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
                     <line x1="0" x2="100" y1="50" y2="50" className={s.bantu} />
-                    <polyline points={titik.map((t) => `${t.x},${t.y}`).join(" ")} className={s.garis} />
+                    {[...per].sort((a, b) => URUT_GARIS.indexOf(a.kode) - URUT_GARIS.indexOf(b.kode)).map((g) => (
+                      <polyline key={g.kode} points={titikDari(g.p).map((t) => `${t.x},${t.y}`).join(" ")} className={s.garis}
+                        style={{ stroke: g.warna, strokeDasharray: g.kode === "undang" ? "5 4" : undefined }} />
+                    ))}
                   </svg>
-                  {titik.map((t) => (
-                    <span key={t.i} className={`${s.titik} ${h === t.i ? s.aktif : ""}`}
-                      style={{ left: `${t.x}%`, top: `calc(18px + (100% - 32px) * ${t.y / 100})` }}>
-                      <em>{persen(t.v)}</em>
+                  {[...per].reverse().map((g) => titikDari(g.p).map((t) => (
+                    <span key={`${g.kode}${t.i}`} className={`${s.titik} ${h === t.i ? s.aktif : ""}`}
+                      style={{ left: `${t.x}%`, top: `calc(18px + (100% - 32px) * ${t.y / 100})`, background: g.warna }}>
+                      {g.kode === "" && <em>{persen(t.v)}</em>}
                     </span>
-                  ))}
-                  {titik.map((t) => (
+                  )))}
+                  {utama.map((t) => (
                     <span key={t.i} className={s.zona} style={{ left: `${(t.i / 12) * 100}%` }} tabIndex={0}
-                      aria-label={`${data.minggu[t.i].bulan} ${data.minggu[t.i].w}: ${persen(t.v)}`}
+                      aria-label={`${data.minggu[t.i].bulan} ${data.minggu[t.i].w}: ${per.map((g) =>
+                        `${g.label} ${g.p[t.i] == null ? "–" : persen(g.p[t.i]!)}`).join(", ")}`}
                       onMouseEnter={() => setHover({ kode: k.kode, i: t.i })} onFocus={() => setHover({ kode: k.kode, i: t.i })}
                       onBlur={() => setHover(null)} />
                   ))}
-                  {h !== null && p[h] != null && (() => {
+                  {h !== null && per[0].p[h] != null && (() => {
                     const m = data.minggu[h];
-                    const v = nilai(k)[h]!, lalu = h > 0 ? nilai(k)[h - 1] : null;
-                    const poin = h > 0 && p[h - 1] != null ? p[h]! - p[h - 1]! : null;
                     const kanan = h < 6;
                     return (
                       <div className={s.tip} role="tooltip"
                         style={kanan ? { left: `calc(${((h + 1) / 12) * 100}% + 6px)` } : { right: `calc(${((12 - h) / 12) * 100}% + 6px)` }}>
                         <header>{m.bulan} {m.w} · {tgl(m.mulai)} – {tgl(m.selesai)}</header>
-                        <div className={s.tipUtama}>
-                          <b>{persen(p[h]!)}</b>
-                          {poin !== null && Math.abs(poin) >= 0.05 && (
-                            <span className={poin > 0 ? l.naikT : l.turunT}>{poin > 0 ? "▲" : "▼"} {Math.abs(poin).toFixed(1).replace(".", ",")} poin</span>
-                          )}
-                        </div>
-                        <dl>
-                          <dt>{k.label}</dt><dd>{angka(v)} sekolah</dd>
-                          <dt>Pembagi ({BASIS.find((b) => b.kode === basis)!.label.toLowerCase().replace("pks", "PKS")})</dt><dd>{angka(pembagi[h]!)}</dd>
-                          <dt>Belum</dt><dd>{angka(pembagi[h]! - v)}</dd>
-                          {lalu != null && <><dt>Tambah minggu ini</dt><dd>+{angka(v - lalu)}</dd></>}
+                        <dl className={s.tipGaris}>
+                          {per.map((g) => (
+                            <Fragment key={g.kode}>
+                              <dt><i style={{ background: g.warna }} />{g.label}</dt>
+                              <dd>{g.p[h] == null ? "–" : persen(g.p[h]!)}
+                                <small>{g.v[h] == null || g.pb[h] == null ? "" : `${angka(g.v[h]!)} / ${angka(g.pb[h]!)}`}</small></dd>
+                            </Fragment>
+                          ))}
                         </dl>
-                        {poin !== null && poin < 0 && pembagi[h - 1] != null && pembagi[h]! > pembagi[h - 1]! && (
-                          <p>Persen turun karena pembagi naik {angka(pembagi[h]! - pembagi[h - 1]!)} sekolah.</p>
-                        )}
                       </div>
                     );
                   })()}
@@ -238,9 +253,6 @@ export function TimelineView() {
               </div>
             );
           })}
-
-          <div className={s.label}><b>Pembagi</b><span>{BASIS.find((b) => b.kode === basis)!.label}</span></div>
-          {pembagi.map((v, i) => <div key={i} className={s.pembagi}>{v == null ? "–" : angka(v)}</div>)}
 
           <div className={`${s.sudut} ${s.intHead}`}><b>Intervensi</b><small>seret baris untuk menukar</small></div>
           <div className={s.intJudul}>Kegiatan yang berjalan tiap minggu</div>
@@ -344,16 +356,19 @@ export function TimelineView() {
             <table className={l.tabel}>
               <thead><tr><th>Komponen</th>{data.minggu.map((m) => <th key={m.mulai}>{m.bulan} {m.w}</th>)}</tr></thead>
               <tbody>
-                {data.komponen.map((k) => (
-                  <tr key={k.kode}>
-                    <td>{k.label}</td>
-                    {nilai(k).map((v, i) => (
-                      <td key={i} className={l.num}>
-                        {v == null || !pembagi[i] ? "–" : `${angka(v)} / ${angka(pembagi[i]!)} (${persen((v / pembagi[i]!) * 100)})`}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
+                {data.komponen.flatMap((k) => garis.map((g) => {
+                  const { v, pb } = hitung(k, g.kunci);
+                  return (
+                    <tr key={`${k.kode}${g.kode}`}>
+                      <td>{k.label} · {g.label}</td>
+                      {v.map((n, i) => (
+                        <td key={i} className={l.num}>
+                          {n == null || !pb[i] ? "–" : `${angka(n)} / ${angka(pb[i]!)} (${persen((n / pb[i]!) * 100)})`}
+                        </td>
+                      ))}
+                    </tr>
+                  );
+                }))}
               </tbody>
             </table>
           </div>
@@ -361,6 +376,7 @@ export function TimelineView() {
       </section>
 
       <p className={s.catatan}>
+        Hanya angkatan 1–3. Diundang = peserta Bimtek Pelaporan yang sudah dijadwalkan (Lap 5 belum dihitung sampai jadwalnya diisi); tidak diundang = sisanya.
         Satu pekan = Senin–Minggu; W1 = Senin pertama tiap bulan. Tanggal per sekolah diambil yang paling awal dari semua file
         export ({data.file.length} file), jadi kirim ulang setelah revisi tidak menggeser minggunya. Laporan Mingguan,
         Bulanan, BKU, BPP, dan progres fisik tidak punya riwayat tanggal di export, jadi tidak ditampilkan.
