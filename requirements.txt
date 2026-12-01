@@ -6,3 +6,4 @@ google-auth-oauthlib==1.2.1
 requests==2.32.3
 tzdata==2024.2
 pandas==2.2.3
+python-multipart==0.0.20
