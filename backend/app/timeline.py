@@ -1,222 +1,129 @@
-"""Timeline mingguan Sep–Nov 2026: berapa sekolah yang sudah kirim/direviu tiap komponen LK sampai akhir tiap minggu.
+"""Timeline: tren mingguan per komponen dari workbook "Data Tren Mingguan per Komponen" (Query 1-4).
 
-Sumber: file export per sekolah di folder data bimtek (2-terbaru dan 3-harian; tiap cutoff otomatis menambah arsip).
-Export hanya menyimpan tanggal kiriman/reviu TERAKHIR, jadi per sekolah dipakai tanggal paling awal dari semua export
-(kirim ulang setelah revisi tidak menggeser sekolah ke minggu yang lebih baru). Mingguan, Bulanan, BKU, BPP, dan
-progres tidak punya riwayat tanggal di export, jadi tidak ikut.
+Workbook ditarik dari database aplikasi pusat (halaman Pemantauan Kinerja Konstruksi, Tab Pusat) dan sudah berisi angka
+agregat per minggu x kurva (Overall, Diundang / Tidak Diundang Bimtek, Bimtek Pelaporan 1-4), penanda bimtek (Query 2),
+intervensi lain (Query 3), dan laju sebelum/sesudah intervensi (Query 4). App tidak menghitung ulang; hanya memeriksa
+isinya, memotong ke Agustus-Desember, lalu menyimpan hasilnya (JSON, tanpa data sekolah) ke tab tersembunyi "Timeline"
+di LK supaya dashboard online dan laptop lain ikut membacanya.
 
-Minggu = Senin–Minggu, W1 tiap bulan = Senin pertama bulan itu: 7 Sep, 5 Okt, 2 Nov (tepat 12 minggu berurutan).
-Hanya angkatan 1-3. Pembagi dinamis sampai akhir minggu itu: Lap. Pendahuluan dibagi sekolah yang sudah PKS (boleh
-disusun sebelum salur), komponen lain dibagi sekolah yang sudah salur tahap 1 (PEMBAGI).
-Tiap komponen punya 3 seri: semua sekolah, peserta Bimtek Pelaporan yang sudah dijadwalkan (semua atau satu kelompok),
-dan yang tidak diundang bimtek terjadwal.
-
-Hasilnya (hanya angka, tanpa data sekolah) juga ditulis ke tab tersembunyi "Timeline" di LK supaya dashboard online
-dan laptop tanpa folder data bimtek ikut membacanya.
-
-Kegiatan intervensi selain Bimtek (Survei Cepat, Weekly Meeting, dst.) diinput dari halaman Timeline dan disimpan di tab
-"Intervensi Timeline" di LK (satu baris = satu kegiatan: Intervensi | Kegiatan | Mulai | Selesai | ID), jadi bisa juga
-diubah langsung di sheet.
+Kegiatan intervensi lain (Sosialisasi, RTL, dst.) diinput dari halaman Timeline ke tab "Intervensi Timeline" di LK
+(Intervensi | Kegiatan | Mulai | Selesai | ID) dan ditampilkan bersama intervensi dari workbook.
 """
 
-import logging
+import io
+import re
 import secrets
-import threading
-from datetime import date, datetime, timedelta
-from pathlib import Path
+from datetime import date, datetime
 from typing import Any
 
-from . import cutoff_baru, lk_baru, rekap_bimtek
-from .sheets import cache
+import pandas as pd
 
-MULAI = datetime(2026, 9, 7)  # Senin pertama September 2026
-BULAN = ("Sep", "Okt", "Nov")
-BASIS = {"pks": "Tanggal PKS", "salur1": "Tanggal Salur Tahap 1"}
-# (kode komponen LK, label, kolom tanggal di export)
-KOMPONEN = (
-    ("lp", "Lap. Pendahuluan", "Pendahuluan - Tgl Kirim"),
-    ("lp_rev", "Reviu Lap. Pendahuluan", "Pendahuluan - Tgl Reviu"),
-    ("l50", "Lap. 50%", "Tgl Kirim 50%"),
-    ("l50_rev", "Reviu Lap. 50%", "Tgl Reviu Fasil 50%"),
-    ("l100", "Lap. 100%", "Tgl Kirim 100%"),
-    ("l100_rev", "Reviu Lap. 100%", "Tgl Reviu Fasil 100%"),
-)
+from . import lk_baru, rekap_bimtek
+from .sheets import cache
 
 TAB = "Timeline"
 TAB_KEG = "Intervensi Timeline"
 JUDUL_KEG = ["Intervensi", "Kegiatan", "Mulai", "Selesai", "ID"]
-TANDA = "timeline_v1"
-log = logging.getLogger(__name__)
-_cache: dict[str, Any] = {}
+TANDA = "timeline_v2"
+MULAI, AKHIR = 30, 51  # minggu_ke di workbook: Agu W1 (Senin 3 Agu 2026) s.d. Des W4 (Senin 28 Des); 0 = Senin 5 Jan
+
+# (kolom persen, pembilang, pembagi), urut no_komponen 1-13 di Query 4
+KOMPONEN = (
+    ("pct_lap_pendahuluan", "n_pend_kirim", "n_sudah_pks"),
+    ("pct_reviu_lap_pendahuluan", "n_pend_reviu", "n_sudah_pks"),
+    ("pct_lap_mingguan_komplit", "n_mingguan_komplit", "n_mingguan_dinilai"),
+    ("pct_reviu_lap_mingguan_komplit", "n_reviu_mingguan_komplit", "n_mingguan_dinilai"),
+    ("pct_lap_bulanan_komplit", "n_bulanan_komplit", "n_bulanan_dinilai"),
+    ("pct_reviu_lap_bulanan_komplit", "n_reviu_bulanan_komplit", "n_bulanan_dinilai"),
+    ("pct_bulanan_lengkap_bku_bpp", "n_bku_bpp_komplit", "n_bulanan_dinilai"),
+    ("pct_lap_50", "n_lap50_kirim", "n_sudah_salur"),
+    ("pct_reviu_lap_50", "n_lap50_reviu", "n_sudah_salur"),
+    ("pct_lap_100", "n_lap100_kirim", "n_sudah_salur"),
+    ("pct_reviu_lap_100", "n_lap100_reviu", "n_sudah_salur"),
+    ("pct_progres_fisik_50", "n_progres_50", "n_sudah_salur"),
+    ("pct_progres_fisik_90", "n_progres_90", "n_sudah_salur"),
+)
+PEMBAGI = {
+    "n_sudah_pks": "sekolah sudah PKS",
+    "n_mingguan_dinilai": "sekolah dinilai (punya lap. mingguan lewat batas)",
+    "n_bulanan_dinilai": "sekolah dinilai (punya lap. bulanan lewat batas)",
+    "n_sudah_salur": "sekolah sudah salur tahap 1",
+}
+DIUNDANG, TIDAK = "Diundang Bimtek (semua tahap)", "Tidak Diundang Bimtek"
 
 
-def _file() -> list[Path]:
-    d = rekap_bimtek.folder()
-    out = [f for sub in ("2-terbaru", rekap_bimtek.HARIAN) if (d / sub).is_dir() for f in (d / sub).iterdir()
-           if "export" in f.name.lower() and f.suffix.lower() in (".csv", ".xlsx", ".xls")]
-    return sorted(out, key=lambda f: rekap_bimtek.waktu_nama(f.name) or datetime.fromtimestamp(f.stat().st_mtime))
+def _angka(v: Any) -> int | float | str | None:
+    if v is None or (isinstance(v, float) and pd.isna(v)):
+        return None
+    if isinstance(v, (int, float)):
+        return int(v) if float(v).is_integer() else float(v)
+    return str(v)
+
+
+def _tgl(v: Any) -> str:
+    return pd.Timestamp(v).date().isoformat()
+
+
+def dari_xlsx(isi: bytes, nama: str = "") -> dict[str, Any]:
+    """Periksa workbook lalu ubah ke data halaman Timeline. ValueError bila format/angkanya tidak sesuai."""
+    try:
+        d = pd.read_excel(io.BytesIO(isi), sheet_name=None)
+    except Exception as e:  # noqa: BLE001 - file rusak / bukan Excel
+        raise ValueError(f"File tidak bisa dibaca sebagai Excel: {e}") from e
+    kurang = [f"Query {i}" for i in range(1, 5) if f"Query {i}" not in d]
+    if kurang:
+        raise ValueError(f"Sheet tidak ada: {', '.join(kurang)}. Pakai workbook Data Tren Mingguan per Komponen.")
+    q1, q2, q3, q4 = (d[f"Query {i}"] for i in range(1, 5))
+    kolom = {"minggu_ke", "tgl_senin", "label_minggu", "kurva", "jml_sekolah_kurva"} | {c for k in KOMPONEN for c in k}
+    if hilang := sorted(kolom - set(q1.columns)):
+        raise ValueError(f"Kolom Query 1 tidak ada: {', '.join(hilang)}")
+    if {"Overall", DIUNDANG, TIDAK} - set(q1["kurva"]):
+        raise ValueError("Query 1 harus berisi kurva Overall, Diundang Bimtek, dan Tidak Diundang Bimtek.")
+
+    # Angka harus saling cocok: Diundang + Tidak Diundang = Overall, persen = pembilang / pembagi
+    ok = q1.dropna(subset=["n_sudah_pks"]).set_index(["minggu_ke", "kurva"])
+    n = [c for c in q1.columns if c.startswith("n_")]
+    sisa = ok.xs(DIUNDANG, level=1)[n] + ok.xs(TIDAK, level=1)[n] - ok.xs("Overall", level=1)[n]
+    if (sisa.abs().to_numpy() > 0).any():
+        raise ValueError("Query 1: jumlah Diundang + Tidak Diundang tidak sama dengan Overall.")
+    for p, a, b in KOMPONEN:
+        if ((100 * ok[a] / ok[b].where(ok[b] > 0) - ok[p]).abs() > 0.051).any():
+            raise ValueError(f"Query 1: {p} tidak sama dengan {a} / {b}.")
+
+    q1 = q1[q1.minggu_ke.between(MULAI, AKHIR)].sort_values("minggu_ke")
+    panduan = d.get("Panduan")
+    teks = panduan.to_csv() if panduan is not None else ""
+    ditarik = re.search(r"ditarik (\d{1,2} \w+ \d{4})", teks)
+    return {
+        "minggu": [{"ke": int(r.minggu_ke), "label": r.label_minggu, "senin": _tgl(r.tgl_senin)}
+                   for r in q1.drop_duplicates("minggu_ke").itertuples()],
+        "komponen": [{"no": int(r.no_komponen), "label": r.komponen, "pembagi": PEMBAGI[KOMPONEN[int(r.no_komponen) - 1][2]]}
+                     for r in q4.drop_duplicates("no_komponen").sort_values("no_komponen").itertuples()],
+        # per kurva: jumlah sekolah anggota + per komponen per minggu [persen, pembilang, pembagi]
+        "kurva": {nm: {"jml": int(g.jml_sekolah_kurva.iloc[0]),
+                       "k": [[[_angka(r[p]), _angka(r[a]), _angka(r[b])] for _, r in g.iterrows()] for p, a, b in KOMPONEN]}
+                  for nm, g in q1.groupby("kurva", sort=False)},
+        "bimtek": [{"pin": r.pin, "ke": int(r.minggu_ke), "mulai": _tgl(r.tgl_mulai), "selesai": _tgl(r.tgl_selesai),
+                    "peserta": int(r.jml_sekolah_peserta_semua_angkatan)} for r in q2.itertuples()],
+        "intervensi": [{"ke": int(r.minggu_ke), "nama": r.jenis_intervensi, "catatan": _angka(r.catatan)}
+                       for r in q3.itertuples()],
+        "dampak": [{k: _angka(v) for k, v in r.items()} for r in q4.to_dict("records")],
+        "ditarik": ditarik.group(1) if ditarik else None,
+        "file": nama,
+        "dibuat": datetime.now().isoformat(timespec="seconds"),
+    }
 
 
 def baca() -> dict[str, Any] | None:
-    """Hasil terakhir dari tab Timeline di LK (dipakai dashboard online), ditambah kegiatan intervensi."""
+    """Timeline terakhir dari tab Timeline di LK (None bila belum pernah diunggah), ditambah kegiatan intervensi."""
     data = rekap_bimtek.baca_json(TAB, TANDA, "lk2_timeline")
     return {**data, "kegiatan": kegiatan()} if data else None
 
 
-def hitung() -> dict[str, Any]:
-    """Hitung dari file export di laptop ini; tanpa file export, pakai hasil terakhir di LK."""
-    if not _file():
-        data = baca()
-        if data:
-            return data
-        raise ValueError(f"Belum ada file export di {rekap_bimtek.folder()} (2-terbaru / 3-harian), "
-                         "dan belum ada hasil Timeline di LK.")
-    data = _hitung_export()
-    data = {**data, "intervensi": {"bimtek": _bimtek(data["minggu"])}}
-    isi = repr({k: v for k, v in data.items() if k != "dibuat"})
-    if _cache.get("tersimpan") != isi:
-        _cache["tersimpan"] = isi
-        threading.Thread(target=_simpan, args=(data,), daemon=True).start()
+def unggah(isi: bytes, nama: str) -> dict[str, Any]:
+    data = dari_xlsx(isi, nama)
+    rekap_bimtek.simpan_json(TAB, TANDA, data)
     return {**data, "kegiatan": kegiatan()}
-
-
-def _simpan(data: dict[str, Any]) -> None:
-    try:
-        rekap_bimtek.simpan_json(TAB, TANDA, data)
-    except Exception:  # noqa: BLE001 - halaman lokal tetap jalan walau LK gagal ditulis
-        _cache.pop("tersimpan", None)
-        log.warning("Timeline gagal ditulis ke LK", exc_info=True)
-
-
-def _bimtek(minggu: list[dict[str, str]]) -> list[list[dict[str, str]]]:
-    """Per minggu: kelompok Bimtek Pelaporan yang berlangsung (jadwal di 0-referensi/jadwal_bimtek.csv)."""
-    try:
-        jadwal = rekap_bimtek.baca_jadwal(rekap_bimtek.folder())
-    except rekap_bimtek.RekapError:
-        return [[] for _ in minggu]
-    return [[{"kode": j.kode, "nama": j.tag, "mulai": j.mulai.isoformat(), "selesai": j.selesai.isoformat()}
-             for j in jadwal if j.mulai.isoformat() <= m["selesai"] and j.selesai.isoformat() >= m["mulai"]]
-            for m in minggu]
-
-
-# Kunci seri: "<angkatan>|<kelompok>", kosong = semua. Kelompok: "undang" = peserta Bimtek Pelaporan yang sudah
-# dijadwalkan (B1, B2, ...; yang belum dijadwalkan seperti Lap 5 belum dihitung), kode kelompok (mis. "B2") = peserta
-# kelompok itu, "tidak" = tidak diundang bimtek yang sudah dijadwalkan.
-KUNCI_SEMUA = "|"
-ANGKATAN = ("1", "2", "3")  # timeline khusus angkatan 1-3; angkatan lain tidak dihitung sama sekali
-PEMBAGI = {kode: "pks" if kode == "lp" else "salur1" for kode, _, _ in KOMPONEN}  # Lap. Pendahuluan boleh sebelum salur
-
-
-def _peserta() -> dict[str, str]:
-    """{npsn: kode kelompok bimtek} hanya kelompok yang sudah dijadwalkan (jadwal_bimtek.csv bertanggal)."""
-    try:
-        d = rekap_bimtek.folder()
-        return rekap_bimtek.baca_peserta(d, rekap_bimtek.baca_jadwal(d))[0]
-    except rekap_bimtek.RekapError:
-        return {}
-
-
-def _jadwal() -> list[dict[str, str]]:
-    """Kelompok bimtek yang sudah dijadwalkan (pilihan filter)."""
-    try:
-        return [{"kode": j.kode, "tag": j.tag} for j in rekap_bimtek.baca_jadwal(rekap_bimtek.folder())]
-    except rekap_bimtek.RekapError:
-        return []
-
-
-def _minggu_ke(t: datetime) -> int:
-    """Indeks minggu (0 = minggu pertama) tempat tanggal t mulai terhitung kumulatif."""
-    return max(0, (t - MULAI).days // 7)
-
-
-def _seri(basis: dict[str, dict[str, datetime]], tgl: dict[str, dict[str, datetime]], angkatan: dict[str, str],
-          peserta: dict[str, str], n_minggu: int) -> dict[str, dict[str, Any]]:
-    """Seri kumulatif per kombinasi (semua / angkatannya) x (semua / kelompok-kelompoknya). Peserta masuk "undang" dan
-    kode kelompoknya, bukan peserta masuk "tidak". Dihitung lewat histogram minggu. Sekolah di luar ANGKATAN dilewati."""
-    def kosong() -> dict[str, Any]:
-        return {"basis": {k: [0] * n_minggu for k in BASIS},
-                "komponen": {kode: {k: [0] * n_minggu for k in BASIS} for kode, _, _ in KOMPONEN}}
-
-    hist: dict[str, dict[str, Any]] = {}
-    for n in set().union(*basis.values()):
-        a = angkatan.get(n, "")
-        if a not in ANGKATAN:
-            continue
-        kel = ("", "undang", peserta[n]) if n in peserta else ("", "tidak")
-        kunci = {f"{x}|{g}" for x in ("", a) for g in kel}
-        tujuan = [hist.setdefault(k, kosong()) for k in kunci]
-        for k in BASIS:
-            if n not in basis[k]:
-                continue
-            wb = _minggu_ke(basis[k][n])
-            for h in tujuan:
-                if wb < n_minggu:
-                    h["basis"][k][wb] += 1
-            for kode, _, _ in KOMPONEN:
-                if n in tgl[kode] and (w := max(wb, _minggu_ke(tgl[kode][n]))) < n_minggu:
-                    for h in tujuan:
-                        h["komponen"][kode][k][w] += 1
-    hist.setdefault(KUNCI_SEMUA, kosong())
-
-    def kumulatif(s: list[int]) -> None:
-        for i in range(1, len(s)):
-            s[i] += s[i - 1]
-
-    for h in hist.values():
-        for s in (*h["basis"].values(), *(v for k in h["komponen"].values() for v in k.values())):
-            kumulatif(s)
-    return hist
-
-
-def _hitung_export() -> dict[str, Any]:
-    files = _file()
-    if not files:
-        raise ValueError(f"Belum ada file export di {rekap_bimtek.folder()} (2-terbaru / 3-harian).")
-    kunci = repr([(f.name, f.stat().st_mtime) for f in files])
-    if _cache.get("kunci") == kunci:
-        return _cache["data"]
-
-    basis: dict[str, dict[str, datetime]] = {k: {} for k in BASIS}  # dari export terbaru
-    tgl: dict[str, dict[str, datetime]] = {k: {} for k, _, _ in KOMPONEN}  # paling awal dari semua export
-    angkatan: dict[str, str] = {}  # dari export terbaru
-    for f in files:
-        df = cutoff_baru.baca(f.read_bytes(), f.name)
-        npsn = [cutoff_baru.npsn(v) for v in df["NPSN"]]
-        if "Angkatan" in df.columns:
-            angkatan.update({n: str(v).replace("Angkatan", "").strip() for n, v in zip(npsn, df["Angkatan"]) if n})
-        for k, kol in BASIS.items():
-            if kol in df.columns:
-                basis[k] = {n: t for n, v in zip(npsn, df[kol]) if n and (t := rekap_bimtek._tgl(v))}
-        for k, _, kol in KOMPONEN:
-            if kol not in df.columns:
-                continue
-            for n, v in zip(npsn, df[kol]):
-                t = rekap_bimtek._tgl(v)
-                if n and t and (n not in tgl[k] or t < tgl[k][n]):
-                    tgl[k][n] = t
-
-    data_per = rekap_bimtek.waktu_nama(files[-1].name) or datetime.fromtimestamp(files[-1].stat().st_mtime)
-    minggu, batas = [], []
-    for i in range(12):
-        a = MULAI + timedelta(weeks=i)
-        minggu.append({"bulan": BULAN[i // 4], "w": f"W{i % 4 + 1}", "mulai": a.date().isoformat(),
-                       "selesai": (a + timedelta(days=6)).date().isoformat()})
-        # Kumulatif s.d. Minggu (batas = Senin berikutnya 00:00). Minggu yang belum mulai menurut data terbaru: kosong.
-        batas.append(a + timedelta(days=7) if a <= data_per else None)
-
-    seri = _seri(basis, tgl, angkatan, _peserta(), len(batas))
-    jalan = sum(b is not None for b in batas)  # minggu yang belum mulai: kosong
-    for x in seri.values():
-        for s in (*x["basis"].values(), *(v for k in x["komponen"].values() for v in k.values())):
-            s[jalan:] = [None] * (len(s) - jalan)
-    semua = seri[KUNCI_SEMUA]
-    komponen = [{"kode": kode, "label": label, **semua["komponen"][kode]} for kode, label, _ in KOMPONEN]
-    data = {"minggu": minggu, "basis": semua["basis"], "komponen": komponen, "seri": seri,
-            "angkatan": list(ANGKATAN), "pembagi": PEMBAGI, "bimtek": _jadwal(),
-            "data_per": data_per.isoformat(timespec="minutes"), "file": [f.name for f in files],
-            "dibuat": datetime.now().isoformat(timespec="seconds")}
-    _cache.update(kunci=kunci, data=data)
-    return data
 
 
 # ---------- kegiatan intervensi (tab Intervensi Timeline) ----------

@@ -243,14 +243,14 @@ def bimtek_rekap(email: str = Depends(auth.wajib_login)) -> dict[str, Any]:
 
 @app.get("/api/dashboard/timeline")
 def timeline_() -> dict[str, Any]:
-    """Timeline mingguan (dibaca dari tab Timeline di LK; dihitung di laptop yang punya file export).
+    """Timeline mingguan (dibaca dari tab Timeline di LK; diisi dari workbook yang diunggah admin).
     PUBLIK tanpa login (disetujui atasan 2026-11-25); isinya hanya angka agregat per minggu."""
     from app import timeline
 
     data = _jalan(timeline.baca)
     if not data:
-        raise HTTPException(404, "Timeline belum tersedia. Buka halaman Timeline di aplikasi laptop admin sekali "
-                                 "(atau lakukan cutoff) supaya hasilnya tertulis ke LK.")
+        raise HTTPException(404, "Timeline belum tersedia. Admin perlu mengunggah file Data Tren Mingguan per Komponen "
+                                 "di halaman Timeline aplikasi.")
     return data
 
 

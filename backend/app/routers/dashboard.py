@@ -11,7 +11,7 @@ import time
 from collections import Counter, defaultdict
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
 from .. import bimtek_lap, cutoff_baru, komunikasi, lk_baru, ranking, rekap_bimtek, schedule, timeline, todo
@@ -427,11 +427,27 @@ def _boleh_ubah(acc: Access) -> bool:
 
 @router.get("/timeline")
 def timeline_(acc: Access = Depends(require_access)) -> dict[str, Any]:
-    """Timeline mingguan Sep–Nov per komponen LK, dari file export di folder data bimtek laptop ini."""
+    """Tren mingguan per komponen dari workbook yang terakhir diunggah (tab Timeline di LK)."""
+    data = _jalan(timeline.baca)
+    if not data:
+        raise HTTPException(404, "Timeline belum ada. Admin / petugas cutoff: unggah file Data Tren Mingguan per Komponen (.xlsx).")
+    return {**data, "bisa_ubah": _boleh_ubah(acc)}
+
+
+@router.post("/timeline/file")
+async def timeline_unggah(file: UploadFile = File(...), acc: Access = Depends(require_access)) -> dict[str, Any]:
+    if not _boleh_ubah(acc):
+        raise HTTPException(403, "Hanya admin / petugas cutoff yang bisa mengganti data Timeline.")
+    isi = await file.read()
+    if len(isi) > 20 * 1024 * 1024:
+        raise HTTPException(400, "File terlalu besar (maks 20 MB).")
     try:
-        return {**timeline.hitung(), "bisa_ubah": _boleh_ubah(acc)}
+        data = timeline.unggah(isi, file.filename or "timeline.xlsx")
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
+    except Exception as e:
+        raise HTTPException(502, f"LK tidak bisa ditulis: {e}") from e
+    return {**data, "bisa_ubah": True}
 
 
 class KegiatanReq(BaseModel):
