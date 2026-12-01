@@ -8,11 +8,9 @@ import { Notice, Spinner } from "@/components/ui";
 import s from "./online.module.css";
 
 const TAB = [
-  { href: "/dashboard/", label: "Ringkasan" },
-  { href: "/ranking/", label: "Ranking" },
-  { href: "/bimtek/", label: "Bimtek" },
+  { href: "/dashboard/", label: "Dashboard" },
   { href: "/timeline/", label: "Timeline" },
-  { href: "/log/", label: "Log" },
+  { href: "/ranking/", label: "Ranking" },
 ];
 
 const PUBLIK = "/timeline/"; // satu-satunya halaman yang bisa dibuka tanpa login
