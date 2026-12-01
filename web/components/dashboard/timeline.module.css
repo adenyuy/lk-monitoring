@@ -171,7 +171,7 @@
 .seg button:hover { color: var(--ink); }
 .seg button[aria-pressed="true"] { background: var(--surface); color: var(--primary); font-weight: 600; box-shadow: 0 1px 2px rgb(16 24 40 / 0.12); }
 .seg button:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
-.reset { margin-left: auto; height: 34px; padding: 0 12px; border: 0; background: none; font: inherit; font-size: 13px;
+.reset { height: 34px; padding: 0 12px; border: 0; background: none; font: inherit; font-size: 13px;
   color: var(--primary); cursor: pointer; }
 .reset:hover { text-decoration: underline; }
 
@@ -187,3 +187,13 @@
   font-size: 12.5px; color: var(--ink-2); }
 .infoIsi b { display: block; font-size: 13px; color: var(--ink); margin-bottom: 6px; }
 .infoIsi ul { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 4px; }
+
+/* Saklar tampil/sembunyikan penanda intervensi (B1, WM, ...) di grafik */
+.saklar { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 4px; border: 0;
+  background: none; font: inherit; font-size: 13px; color: var(--ink-2); cursor: pointer; }
+.saklar i { position: relative; width: 30px; height: 18px; border-radius: 99px; background: #d0d5dd; transition: background 120ms; }
+.saklar i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff;
+  box-shadow: 0 1px 2px rgb(16 24 40 / 0.2); transition: translate 120ms; }
+.saklar[aria-checked="true"] i { background: var(--primary); }
+.saklar[aria-checked="true"] i::after { translate: 12px 0; }
+.saklar:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 6px; }

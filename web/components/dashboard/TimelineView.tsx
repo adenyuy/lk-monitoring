@@ -87,6 +87,7 @@ export function TimelineView({ online = false }: { online?: boolean }) {
   const [seret, setSeret] = useState<string | null>(null);
   const [unggah, setUnggah] = useState<{ jalan: boolean; error?: string }>({ jalan: false });
   const [lbl, setLbl] = useState("");
+  const [tandaLaju, setTandaLaju] = useState(true);
   const [klik, setKlik] = useState<{ no: number; i: number } | null>(null);
   const [form, setForm] = useState({ intervensi: AKSI[1].label, baru: "", kegiatan: "", mulai: "", selesai: "" });
   const [simpan, setSimpan] = useState<{ jalan: boolean; error?: string }>({ jalan: false });
@@ -276,8 +277,12 @@ export function TimelineView({ online = false }: { online?: boolean }) {
             </div>
           </div>
         )}
-        {(rentang.dari != null || rentang.sampai != null || lbl || bt) && (
-          <button type="button" className={s.reset} onClick={() => { setRentang({ dari: null, sampai: null }); setLbl(""); setBt(""); }}>
+        <button type="button" className={s.saklar} role="switch" aria-checked={tandaLaju} onClick={() => { setTandaLaju(!tandaLaju); setKlik(null); }}>
+          <i aria-hidden="true" />Penanda intervensi
+        </button>
+        {(rentang.dari != null || rentang.sampai != null || lbl || bt || !tandaLaju) && (
+          <button type="button" className={s.reset}
+            onClick={() => { setRentang({ dari: null, sampai: null }); setLbl(""); setBt(""); setTandaLaju(true); }}>
             Atur ulang
           </button>
         )}
@@ -361,7 +366,7 @@ export function TimelineView({ online = false }: { online?: boolean }) {
                     );
                   })}
                   {/* Penanda minggu intervensi: klik untuk laju sebelum vs sesudah */}
-                  {minggu.map((_, i) => {
+                  {tandaLaju && minggu.map((_, i) => {
                     const r = lajuDi(komp, i);
                     if (!r.length) return null;
                     const buka = klik?.no === k.no && klik.i === i;
