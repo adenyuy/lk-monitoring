@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useState, type CSSProperties } from "react";
+import { Fragment, useEffect, useRef, useState, type CSSProperties } from "react";
 import { api, ApiError, post, upload } from "@/lib/api";
 import { Notice, Spinner } from "@/components/ui";
 import d from "./dashboard.module.css";
@@ -91,11 +91,20 @@ export function TimelineView({ online = false }: { online?: boolean }) {
   const [form, setForm] = useState({ intervensi: AKSI[1].label, baru: "", kegiatan: "", mulai: "", selesai: "" });
   const [simpan, setSimpan] = useState<{ jalan: boolean; error?: string }>({ jalan: false });
 
-  // Popover laju ditutup dengan Escape
+  const infoRef = useRef<HTMLDetailsElement>(null);
+  // Popover laju & info ditutup dengan Escape; info juga ditutup bila klik di luar
   useEffect(() => {
-    const tutup = (e: KeyboardEvent) => { if (e.key === "Escape") setKlik(null); };
+    const tutup = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setKlik(null);
+      if (infoRef.current) infoRef.current.open = false;
+    };
+    const luar = (e: MouseEvent) => {
+      if (infoRef.current?.open && !infoRef.current.contains(e.target as Node)) infoRef.current.open = false;
+    };
     addEventListener("keydown", tutup);
-    return () => removeEventListener("keydown", tutup);
+    addEventListener("click", luar);
+    return () => { removeEventListener("keydown", tutup); removeEventListener("click", luar); };
   }, []);
 
   // Urutan baris intervensi diingat per browser
@@ -234,39 +243,64 @@ export function TimelineView({ online = false }: { online?: boolean }) {
           <h1>Timeline</h1>
           <p className={s.sub}>Kumulatif sampai hari Minggu tiap pekan{data.ditarik && ` · data ditarik ${data.ditarik}`}</p>
         </div>
-        <div className={s.pilih}>
-          <label>Dari
-            <select value={ke0} onChange={(e) => setRentang({ ...rentang, dari: Number(e.target.value) })}>
-              {asli.minggu.map((m) => <option key={m.ke} value={m.ke}>{m.label} · {tgl(m.senin)}</option>)}
-            </select>
-          </label>
-          <label>Sampai
-            <select value={ke1} onChange={(e) => setRentang({ ...rentang, sampai: Number(e.target.value) })}>
-              {asli.minggu.map((m) => <option key={m.ke} value={m.ke}>{m.label} · {tgl(m.senin)}</option>)}
-            </select>
-          </label>
-          <label>Label persen
-            <select value={lbl} onChange={(e) => setLbl(e.target.value)}>
-              {LABEL.map((x) => <option key={x.kode} value={x.kode}>{x.label}</option>)}
-            </select>
-          </label>
-          {!!data.bimtek.length && (
-            <label>Bimtek Pelaporan
-              <select value={bt} onChange={(e) => setBt(e.target.value)}>
-                <option value="">Semua peserta</option>
-                {data.bimtek.map((b) => <option key={b.pin} value={b.pin}>{b.pin}</option>)}
-              </select>
-            </label>
-          )}
-          {tombolUnggah}
-        </div>
+        {tombolUnggah}
       </div>
       {galatUnggah}
 
+      <div className={s.filter}>
+        <div className={s.f}>
+          <span>Periode</span>
+          <div className={s.rentang}>
+            <select value={ke0} aria-label="Dari minggu" onChange={(e) => setRentang({ ...rentang, dari: Number(e.target.value) })}>
+              {asli.minggu.map((m) => <option key={m.ke} value={m.ke}>{m.label} · {tgl(m.senin)}</option>)}
+            </select>
+            <em>s.d.</em>
+            <select value={ke1} aria-label="Sampai minggu" onChange={(e) => setRentang({ ...rentang, sampai: Number(e.target.value) })}>
+              {asli.minggu.map((m) => <option key={m.ke} value={m.ke}>{m.label} · {tgl(m.senin)}</option>)}
+            </select>
+          </div>
+        </div>
+        <div className={s.f}>
+          <span>Angka persen</span>
+          <div className={s.seg} role="group" aria-label="Angka persen">
+            {LABEL.map((x) => <button key={x.kode} type="button" aria-pressed={lbl === x.kode} onClick={() => setLbl(x.kode)}>{x.label}</button>)}
+          </div>
+        </div>
+        {!!data.bimtek.length && (
+          <div className={s.f}>
+            <span>Bimtek Pelaporan</span>
+            <div className={s.seg} role="group" aria-label="Bimtek Pelaporan">
+              {[{ pin: "", label: "Semua" }, ...data.bimtek.map((b) => ({ pin: b.pin, label: b.pin }))].map((b) => (
+                <button key={b.pin} type="button" aria-pressed={bt === b.pin} onClick={() => setBt(b.pin)}>{b.label}</button>
+              ))}
+            </div>
+          </div>
+        )}
+        {(rentang.dari != null || rentang.sampai != null || lbl || bt) && (
+          <button type="button" className={s.reset} onClick={() => { setRentang({ dari: null, sampai: null }); setLbl(""); setBt(""); }}>
+            Atur ulang
+          </button>
+        )}
+      </div>
+
       <section className={d.card}>
         <div className={d.cardHead}>
-          <h2>Timeline per komponen LK</h2>
-          <span>Semua angkatan · pembagi Lap. Pendahuluan = sudah PKS, Mingguan/Bulanan = sekolah dinilai, lainnya = sudah salur tahap 1 · arahkan kursor ke grafik untuk detail</span>
+          <div className={s.judulInfo}>
+            <h2>Timeline per komponen LK</h2>
+            <details className={s.info} ref={infoRef}>
+              <summary aria-label="Informasi timeline">i</summary>
+              <div className={s.infoIsi}>
+                <b>Tentang timeline ini</b>
+                <ul>
+                  <li>Semua angkatan, kumulatif sampai hari Minggu tiap pekan.</li>
+                  <li>Pembagi Lap. Pendahuluan = sekolah sudah PKS.</li>
+                  <li>Pembagi Mingguan/Bulanan (komplit) = sekolah dinilai (punya laporan lewat batas).</li>
+                  <li>Pembagi lainnya = sekolah sudah salur tahap 1.</li>
+                  <li>Arahkan kursor ke grafik untuk detail; klik penanda (B1, WM, …) untuk kenaikan sebelum vs sesudah intervensi.</li>
+                </ul>
+              </div>
+            </details>
+          </div>
         </div>
         <ul className={s.legenda}>
           {garis.map((g) => <li key={g.kode}><i style={{ background: g.kode === "undang" ? `repeating-linear-gradient(90deg, ${g.warna} 0 5px, transparent 5px 8px)` : g.warna }} />{g.label}</li>)}
