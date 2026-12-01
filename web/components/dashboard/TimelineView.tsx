@@ -57,8 +57,8 @@ const URUT_GARIS = ["tidak", "", "undang"];
 const LONJAK = 0.2; // pembagi naik > 20% dalam seminggu = banyak sekolah baru masuk kurva
 // Garis yang angka persennya ditulis di atas titik
 const LABEL = [
-  { kode: "", label: "Semua sekolah", garis: [""] },
-  { kode: "undang", label: "Diundang bimtek", garis: ["undang"] },
+  { kode: "", label: "Semua", garis: [""] },
+  { kode: "undang", label: "Diundang", garis: ["undang"] },
   { kode: "tidak", label: "Tidak diundang", garis: ["tidak"] },
   { kode: "semua", label: "Ketiganya", garis: ["", "undang", "tidak"] },
 ];
@@ -253,11 +253,11 @@ export function TimelineView({ online = false }: { online?: boolean }) {
           <span>Periode</span>
           <div className={s.rentang}>
             <select value={ke0} aria-label="Dari minggu" onChange={(e) => setRentang({ ...rentang, dari: Number(e.target.value) })}>
-              {asli.minggu.map((m) => <option key={m.ke} value={m.ke}>{m.label} · {tgl(m.senin)}</option>)}
+              {asli.minggu.map((m) => <option key={m.ke} value={m.ke}>{m.label}</option>)}
             </select>
             <em>s.d.</em>
             <select value={ke1} aria-label="Sampai minggu" onChange={(e) => setRentang({ ...rentang, sampai: Number(e.target.value) })}>
-              {asli.minggu.map((m) => <option key={m.ke} value={m.ke}>{m.label} · {tgl(m.senin)}</option>)}
+              {asli.minggu.map((m) => <option key={m.ke} value={m.ke}>{m.label}</option>)}
             </select>
           </div>
         </div>
@@ -277,15 +277,13 @@ export function TimelineView({ online = false }: { online?: boolean }) {
             </div>
           </div>
         )}
-        <button type="button" className={s.saklar} role="switch" aria-checked={tandaLaju} onClick={() => { setTandaLaju(!tandaLaju); setKlik(null); }}>
-          <i aria-hidden="true" />Penanda intervensi
-        </button>
-        {(rentang.dari != null || rentang.sampai != null || lbl || bt || !tandaLaju) && (
-          <button type="button" className={s.reset}
-            onClick={() => { setRentang({ dari: null, sampai: null }); setLbl(""); setBt(""); setTandaLaju(true); }}>
-            Atur ulang
+        <div className={s.f}>
+          <span>Penanda intervensi</span>
+          <button type="button" className={s.saklar} role="switch" aria-checked={tandaLaju}
+            onClick={() => { setTandaLaju(!tandaLaju); setKlik(null); }}>
+            <i aria-hidden="true" />{tandaLaju ? "Tampil" : "Sembunyi"}
           </button>
-        )}
+        </div>
       </div>
 
       <section className={d.card}>
