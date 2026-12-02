@@ -90,8 +90,78 @@ def test_workbook_asli():
     assert len(data["kurva"]) == 7 and "Angkatan 4" in data["angkatan"]
 
 
-def test_tambah_kegiatan_validasi():
+class _SheetPalsu:
+    """Tab Intervensi Timeline di memori: cukup untuk ceklis() (values_get/update/append, hapus baris)."""
+
+    def __init__(self, baris):
+        self.baris = [list(timeline.JUDUL_KEG)] + [list(r) for r in baris]
+
+    def worksheets(self):
+        return [type("W", (), {"title": timeline.TAB_KEG})()]
+
+    def worksheet(self, _):
+        return type("W", (), {"id": 1})()
+
+    def values_get(self, rng):
+        if rng.endswith("!E1:E"):  # kolom ID termasuk judul
+            return {"values": [[r[4]] for r in self.baris]}
+        if rng.endswith("!A2:A"):
+            return {"values": [[r[0]] for r in self.baris[1:]]}
+        return {"values": [list(r) for r in self.baris[1:]]}
+
+    def values_update(self, rng, params, body):
+        sel = rng.split("!")[1].split(":")[0]  # mis. C5
+        no = int(sel[1:]) - 1
+        for j, x in enumerate(body["values"][0]):
+            self.baris[no][ord(sel[0]) - 65 + j] = x
+
+    def values_append(self, rng, params, body):
+        self.baris += [list(r) for r in body["values"]]
+
+    def batch_update(self, body):
+        for q in body["requests"]:
+            del self.baris[q["deleteDimension"]["range"]["startIndex"]]
+
+
+@pytest.fixture
+def lembar(monkeypatch):
+    def pasang(baris):
+        ss = _SheetPalsu(baris)
+        monkeypatch.setattr(timeline.lk_baru, "_ss", lambda: ss)
+        return ss
+    return pasang
+
+
+def test_ceklis_tambah_dan_hapus_minggu(lembar):
+    ss = lembar([["Sosialisasi", "Sosialisasi materi", "2026-11-02", "2026-11-22", "a"]])  # 3 minggu
+    timeline.ceklis("Sosialisasi", "2026-11-09", False)  # minggu tengah -> pecah dua
+    assert [r[2:4] for r in ss.baris[1:]] == [["2026-11-02", "2026-11-08"], ["2026-11-16", "2026-11-22"]]
+    assert ss.baris[2][1] == "Sosialisasi materi"
+    timeline.ceklis("Sosialisasi", "2026-11-16", False)  # seluruh baris di minggu itu -> dihapus
+    assert [r[2:4] for r in ss.baris[1:]] == [["2026-11-02", "2026-11-08"]]
+    timeline.ceklis("one on one", "2026-11-23", True)
+    timeline.ceklis("One on One", "2026-11-23", True)  # minggu sudah tercakup -> tidak dobel
+    assert [r[0] for r in ss.baris[1:]] == ["Sosialisasi", "one on one"]
+    assert ss.baris[2][2:4] == ["2026-11-23", "2026-11-29"]
     with pytest.raises(ValueError):
-        timeline.tambah_kegiatan("Survey Cepat", "", "14/11/2026", "")  # bukan YYYY-MM-DD
+        timeline.ceklis("X", "2026-11-24", True)  # bukan Senin
+
+
+def test_ubah_nama_kegiatan(lembar):
+    ss = lembar([["RTL", "RTL", "2026-11-16", "2026-11-22", "abc"]])
+    timeline.ubah_nama("abc", "RTL sekolah prioritas")
+    assert ss.baris[1][1] == "RTL sekolah prioritas"
     with pytest.raises(ValueError):
-        timeline.tambah_kegiatan("Survey Cepat", "", "2026-11-16", "2026-11-14")  # selesai < mulai
+        timeline.ubah_nama("tidak-ada", "x")
+
+
+def test_rentang_ganti_dan_hapus_baris(lembar):
+    ss = lembar([["RTL", "RTL", "2026-11-16", "2026-11-22", "a"], ["WA Blast", "WA", "2026-11-02", "2026-11-08", "b"]])
+    timeline.rentang("RTL", "2026-11-25", "2026-12-02")  # Rabu s.d. Rabu -> Senin 23 Nov s.d. Minggu 6 Des
+    assert ss.baris[3][2:4] == ["2026-11-23", "2026-12-06"]
+    timeline.ganti_baris("rtl", "Rencana Tindak Lanjut")
+    assert [r[0] for r in ss.baris[1:]] == ["Rencana Tindak Lanjut", "WA Blast", "Rencana Tindak Lanjut"]
+    timeline.hapus_baris("Rencana Tindak Lanjut")
+    assert [r[0] for r in ss.baris[1:]] == ["WA Blast"]
+    with pytest.raises(ValueError):
+        timeline.rentang("RTL", "2026-12-02", "2026-11-25")  # selesai < mulai

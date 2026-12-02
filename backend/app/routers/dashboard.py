@@ -450,37 +450,61 @@ async def timeline_unggah(file: UploadFile = File(...), acc: Access = Depends(re
     return {**data, "bisa_ubah": True}
 
 
-class KegiatanReq(BaseModel):
+class CeklisReq(BaseModel):
     intervensi: str = Field(min_length=1, max_length=80)
-    kegiatan: str = Field("", max_length=160)
-    mulai: str = Field(min_length=10, max_length=10)
-    selesai: str = Field("", max_length=10)
+    senin: str = Field(min_length=10, max_length=10)
+    centang: bool
+    nama: str = Field("", max_length=160)
 
 
-@router.post("/timeline/kegiatan")
-def kegiatan_tambah(req: KegiatanReq, acc: Access = Depends(require_access)) -> dict[str, Any]:
-    """Tambah kegiatan intervensi (tab Intervensi Timeline di LK). Admin / petugas cutoff saja."""
+class NamaReq(BaseModel):
+    nama: str = Field(min_length=1, max_length=160)
+
+
+def _tulis_kegiatan(acc: Access, kerja) -> dict[str, Any]:
     if not _boleh_ubah(acc):
         raise HTTPException(403, "Hanya admin / petugas cutoff yang bisa mengubah kegiatan intervensi.")
     try:
-        return timeline.tambah_kegiatan(req.intervensi, req.kegiatan, req.mulai, req.selesai)
-    except ValueError as e:
-        raise HTTPException(400, str(e)) from e
-    except Exception as e:
-        raise HTTPException(502, f"LK tidak bisa ditulis: {e}") from e
-
-
-@router.delete("/timeline/kegiatan/{id_}")
-def kegiatan_hapus(id_: str, acc: Access = Depends(require_access)) -> dict[str, Any]:
-    if not _boleh_ubah(acc):
-        raise HTTPException(403, "Hanya admin / petugas cutoff yang bisa mengubah kegiatan intervensi.")
-    try:
-        timeline.hapus_kegiatan(id_)
+        kerja()
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     except Exception as e:
         raise HTTPException(502, f"LK tidak bisa ditulis: {e}") from e
     return {"ok": True}
+
+
+@router.post("/timeline/ceklis")
+def kegiatan_ceklis(req: CeklisReq, acc: Access = Depends(require_access)) -> dict[str, Any]:
+    """Centang / hapus centang satu minggu di tabel intervensi (tab Intervensi Timeline di LK). Admin / cutoff saja."""
+    return _tulis_kegiatan(acc, lambda: timeline.ceklis(req.intervensi, req.senin, req.centang, req.nama))
+
+
+class BarisReq(BaseModel):
+    intervensi: str = Field(min_length=1, max_length=80)
+    baru: str = Field("", max_length=80)
+    mulai: str = Field("", max_length=10)
+    selesai: str = Field("", max_length=10)
+
+
+@router.post("/timeline/baris/rentang")
+def baris_rentang(req: BarisReq, acc: Access = Depends(require_access)) -> dict[str, Any]:
+    """Centang semua minggu dalam rentang tanggal pada satu baris intervensi."""
+    return _tulis_kegiatan(acc, lambda: timeline.rentang(req.intervensi, req.mulai, req.selesai))
+
+
+@router.post("/timeline/baris/ganti-nama")
+def baris_ganti(req: BarisReq, acc: Access = Depends(require_access)) -> dict[str, Any]:
+    return _tulis_kegiatan(acc, lambda: timeline.ganti_baris(req.intervensi, req.baru))
+
+
+@router.post("/timeline/baris/hapus")
+def baris_hapus(req: BarisReq, acc: Access = Depends(require_access)) -> dict[str, Any]:
+    return _tulis_kegiatan(acc, lambda: timeline.hapus_baris(req.intervensi))
+
+
+@router.patch("/timeline/kegiatan/{id_}")
+def kegiatan_ubah(id_: str, req: NamaReq, acc: Access = Depends(require_access)) -> dict[str, Any]:
+    return _tulis_kegiatan(acc, lambda: timeline.ubah_nama(id_, req.nama))
 
 
 @router.get("/ranking")

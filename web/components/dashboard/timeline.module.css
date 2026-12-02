@@ -116,18 +116,6 @@
 .unggah:hover { background: var(--primary-soft); }
 .unggah input { display: none; }
 
-/* Form kegiatan intervensi */
-.form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin: 10px 0; }
-.form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
-.form .lebar { flex: 1; min-width: 200px; }
-.form input, .form select { height: 34px; padding: 0 10px; border: 1px solid #d0d5dd; border-radius: 8px; background: #fff;
-  font: inherit; font-size: 13px; color: var(--ink); }
-.form button { height: 34px; padding: 0 14px; border: 1px solid var(--primary); border-radius: 8px; background: var(--primary);
-  color: #fff; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
-.form button:disabled { opacity: 0.5; cursor: default; }
-.hapus { border: none; background: none; color: var(--bad-fg, #b42318); font: inherit; font-size: 12.5px; cursor: pointer; padding: 0; }
-.hapus:disabled { opacity: 0.5; }
-
 /* Penanda laju di bawah plot (klik) + popover */
 .bisaKlik { cursor: pointer; }
 .laju { position: absolute; bottom: 1px; translate: -50% 0; z-index: 3; height: 15px; padding: 0 5px; border: 1px solid var(--primary);
@@ -218,3 +206,82 @@
 .multi button[aria-pressed="true"] { background: var(--primary); color: #fff; box-shadow: none; }
 .multi button[aria-pressed="false"] { color: #98a2b3; }
 .multi button[aria-pressed="false"] i { color: var(--bad-fg); opacity: 0.7; }
+
+/* Sel intervensi yang bisa diklik (admin / cutoff) + popover ubah */
+.intSel { position: relative; }
+.selTombol { display: grid; place-items: center; width: 100%; height: 100%; min-height: 44px; border: 0; background: none;
+  cursor: pointer; border-radius: 6px; }
+.selTombol:hover, .selBuka { background: var(--primary-soft); }
+.selTombol:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.selTombol:disabled { cursor: progress; opacity: 0.6; }
+.plus { font-size: 16px; color: transparent; }
+.selTombol:hover .plus, .selTombol:focus-visible .plus { color: var(--primary); }
+.selPop { position: absolute; top: calc(100% - 4px); left: 50%; translate: -50% 0; z-index: 6; width: 260px; background: var(--surface);
+  border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgb(16 24 40 / 0.16); padding: 10px 12px;
+  font-size: 12.5px; color: var(--ink-2); display: flex; flex-direction: column; gap: 8px; }
+.selPop header { display: flex; flex-direction: column; margin-right: 18px; }
+.selPop header b { font-size: 13px; color: var(--ink); }
+.selPop header span { font-size: 11.5px; color: var(--muted); }
+.selKunci { margin: 0; }
+.selKunci small { display: block; font-size: 11px; color: var(--muted); }
+.selNama { display: flex; gap: 6px; }
+.selNama input { flex: 1; min-width: 0; height: 30px; padding: 0 8px; border: 1px solid #d0d5dd; border-radius: 6px; font: inherit; font-size: 12.5px; }
+.selNama button { height: 30px; padding: 0 10px; border: 1px solid var(--primary); border-radius: 6px; background: var(--primary);
+  color: #fff; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.selHapus { align-self: flex-start; border: 0; background: none; padding: 0; font: inherit; font-size: 12.5px; color: var(--bad-fg); cursor: pointer; }
+.selHapus:hover { text-decoration: underline; }
+.selTutup { position: absolute; top: 4px; right: 6px; border: 0; background: none; font-size: 16px; color: var(--muted); cursor: pointer; }
+.barisBaru { grid-column: 1 / -1; display: flex; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line-soft);
+  position: sticky; left: 0; max-width: 560px; }
+.barisBaru input { flex: 1; height: 34px; padding: 0 10px; border: 1px dashed #c2c9d6; border-radius: 8px; font: inherit; font-size: 13px;
+  background: var(--surface); }
+.barisBaru input:focus { border-style: solid; border-color: var(--primary); outline: none; }
+.barisBaru button { height: 34px; padding: 0 14px; border: 1px solid var(--primary); border-radius: 8px; background: var(--primary);
+  color: #fff; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+
+/* Lihat sebagai tabel */
+.tabelDetail { margin-top: 14px; }
+.tabelDetail summary { cursor: pointer; width: fit-content; font-size: 13px; font-weight: 600; color: var(--primary); }
+.tabelAtas { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin: 10px 0 8px;
+  font-size: 12.5px; color: var(--muted); }
+.tabelAtas button { height: 32px; padding: 0 12px; border: 1px solid var(--primary); border-radius: 8px; background: #fff;
+  color: var(--primary); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.tabelAtas button:hover { background: var(--primary-soft); }
+.tabelGulir { max-height: 480px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+.tabelData { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 13px; }
+.tabelData thead th { position: sticky; top: 0; z-index: 2; background: #f8f9fb; font-size: 11px; font-weight: 600;
+  letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); text-align: right; padding: 9px 12px;
+  border-bottom: 1px solid var(--line); white-space: nowrap; }
+.tabelData thead th:first-child { text-align: left; left: 0; z-index: 3; }
+.tabelData tbody th { position: sticky; left: 0; z-index: 1; background: var(--surface); text-align: left; font-weight: 500;
+  color: var(--ink); padding: 8px 12px; border-bottom: 1px solid var(--line-soft); white-space: nowrap; }
+.tabelData tbody th i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; margin-right: 8px; vertical-align: middle; }
+.tabelData td { text-align: right; padding: 8px 12px; border-bottom: 1px solid var(--line-soft); font-weight: 600;
+  font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
+.tabelData td small { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
+.tabelData tbody tr:hover th, .tabelData tbody tr:hover td { background: var(--primary-soft); }
+.selPopKanan { left: auto; right: 0; translate: 0 0; }
+/* baris bagian bawah: popover terbuka ke atas supaya tidak terpotong tepi kartu */
+.selPopAtas { top: auto; bottom: calc(100% - 4px); }
+
+/* Tombol ✎ di label baris intervensi + menunya (ganti nama, centang rentang, hapus) */
+.editBaris { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 6px;
+  background: none; color: var(--muted); cursor: pointer; }
+.editBaris svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
+.editBaris:hover, .editBaris[aria-expanded="true"] { background: var(--primary-soft); color: var(--primary); }
+.menuBaris { position: absolute; top: calc(100% - 6px); left: 8px; z-index: 8; width: 280px; background: var(--surface);
+  border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgb(16 24 40 / 0.16); padding: 12px;
+  display: flex; flex-direction: column; gap: 12px; font-size: 12.5px; color: var(--ink-2); cursor: default; }
+.menuBaris > b { font-size: 13px; color: var(--ink); margin-right: 18px; }
+.menuBaris form { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--line-soft); }
+.menuBaris label { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.menuIsi { display: flex; align-items: center; gap: 6px; }
+.menuIsi input { flex: 1; min-width: 0; height: 30px; padding: 0 8px; border: 1px solid #d0d5dd; border-radius: 6px; font: inherit; font-size: 12.5px; }
+.menuIsi span { color: var(--muted); }
+.menuIsi button, .menuUtama { height: 30px; padding: 0 10px; border: 1px solid var(--primary); border-radius: 6px; background: var(--primary);
+  color: #fff; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.menuUtama { align-self: flex-start; }
+.menuHapus { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line-soft); }
+.menuHapus button:last-child { border: 0; background: none; font: inherit; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+.menuBaris > .selHapus { padding-top: 10px; border-top: 1px solid var(--line-soft); width: 100%; text-align: left; }
+.menuAtas { top: auto; bottom: calc(100% - 6px); }

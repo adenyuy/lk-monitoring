@@ -4,7 +4,6 @@ import { Fragment, useEffect, useRef, useState, type CSSProperties } from "react
 import { api, ApiError, post, upload } from "@/lib/api";
 import { Notice, Spinner } from "@/components/ui";
 import d from "./dashboard.module.css";
-import l from "./logprogres.module.css";
 import s from "./timeline.module.css";
 
 /** [persen, pembilang, pembagi] satu minggu; null = minggu belum berjalan. */
@@ -36,7 +35,8 @@ type Dampak = {
   laju_tidak_diundang_sebelum: number | null; laju_tidak_diundang_sesudah: number | null;
   dampak_poin_per_minggu: number | null; intervensi_lain_di_jendela: string | null; keterangan: string | null;
 };
-type Isi = { kode: string; nama: string };
+/** Isi satu sel intervensi: dari file data (terkunci) atau dari tab Intervensi Timeline di LK (punya id). */
+type Isi = { kode: string; nama: string; id?: string; file?: boolean };
 
 // Baris tabel intervensi bawaan. Bimtek dari Query 2; lainnya dari Query 3 (nama baru ikut jadi baris).
 const AKSI = [
@@ -142,7 +142,11 @@ export function TimelineView({ online = false }: { online?: boolean }) {
   const [tandaLaju, setTandaLaju] = useState(true);
   const [tab, setTab] = useState(-1); // -1 = semua komponen, selain itu indeks komponen
   const [klik, setKlik] = useState<{ no: number; i: number } | null>(null);
-  const [form, setForm] = useState({ intervensi: AKSI[1].label, baru: "", kegiatan: "", mulai: "", selesai: "" });
+  const [sel, setSel] = useState<{ kode: string; i: number } | null>(null); // sel intervensi yang popover-nya terbuka
+  const [barisBaru, setBarisBaru] = useState<string[]>([]); // baris intervensi baru yang belum punya centang
+  const [namaBaris, setNamaBaris] = useState("");
+  const [menuBaris, setMenuBaris] = useState<string | null>(null); // kode baris yang menu edit-nya terbuka
+  const [yakinHapus, setYakinHapus] = useState(false);
   const [simpan, setSimpan] = useState<{ jalan: boolean; error?: string }>({ jalan: false });
 
   const infoRef = useRef<HTMLDetailsElement>(null);
@@ -264,7 +268,8 @@ export function TimelineView({ online = false }: { online?: boolean }) {
   const kodeDari = (nama: string) =>
     AKSI.find((a) => a.label.toLowerCase() === nama.trim().toLowerCase())?.kode ?? nama.trim();
   const keg = data.kegiatan ?? [];
-  const aksi = [...AKSI, ...[...new Set([...data.intervensi.map((v) => kodeDari(v.nama)), ...keg.map((k) => kodeDari(k.intervensi))])]
+  const aksi = [...AKSI, ...[...new Set([...data.intervensi.map((v) => kodeDari(v.nama)), ...keg.map((k) => kodeDari(k.intervensi)),
+    ...barisBaru.map(kodeDari)])]
     .filter((k) => !AKSI.some((a) => a.kode === k)).map((k) => ({ kode: k, label: k }))];
   const baris = [...urut.filter((k) => aksi.some((a) => a.kode === k)), ...aksi.map((a) => a.kode).filter((k) => !urut.includes(k))];
   const perBaris = (kode: string): Isi[][] | undefined => {
@@ -276,13 +281,15 @@ export function TimelineView({ online = false }: { online?: boolean }) {
     const dariKeg = keg.filter((k) => kodeDari(k.intervensi) === kode);
     if (!dariFile.length && !dariKeg.length) return undefined;
     return minggu.map((m) => [
-      ...dariFile.filter((v) => v.ke === m.ke).map((v) => ({ kode: "", nama: v.nama + (v.catatan ? ` – ${v.catatan}` : "") })),
+      ...dariFile.filter((v) => v.ke === m.ke).map((v) => ({ kode: "", nama: v.nama + (v.catatan ? ` – ${v.catatan}` : ""), file: true })),
       ...dariKeg.filter((k) => k.mulai <= m.selesai && k.selesai >= m.mulai)
-        .map((k) => ({ kode: "", nama: `${k.kegiatan} · ${tgl(k.mulai)}${k.selesai !== k.mulai ? ` – ${tgl(k.selesai)}` : ""}` })),
+        .map((k) => ({ kode: "", nama: `${k.kegiatan} · ${tgl(k.mulai)}${k.selesai !== k.mulai ? ` – ${tgl(k.selesai)}` : ""}`, id: k.id })),
     ]);
   };
   const penanda = (i: number) => baris.flatMap((k) => perBaris(k)?.[i] ?? []).map((x) => x.nama);
-  const namaBaru = form.intervensi === "__baru" ? form.baru.trim() : form.intervensi;
+  const bisaUbah = !!data.bisa_ubah && !online; // admin / petugas cutoff di aplikasi laptop
+  const centang = (label: string, senin: string, on: boolean) =>
+    ubah(() => post("/api/dashboard/timeline/ceklis", { intervensi: label, senin, centang: on }));
   const gaya = { "--n": n } as CSSProperties;
   const tampilLabel = LABEL.find((x) => x.kode === lbl)!.garis;
   // Laju sebelum/sesudah (Query 4) per minggu intervensi
@@ -498,9 +505,77 @@ export function TimelineView({ online = false }: { online?: boolean }) {
                 onDragOver={(e) => { if (seret) e.preventDefault(); }}
                 onDrop={(e) => { e.preventDefault(); if (seret && seret !== kode) pindah(seret, idx, baris); setSeret(null); }}>
                 <div className={s.intLabel} draggable onDragStart={(e) => { setSeret(kode); e.dataTransfer.effectAllowed = "move"; }}
-                  onDragEnd={() => setSeret(null)}>
+                  onDragEnd={() => setSeret(null)} style={menuBaris === kode ? { zIndex: 7 } : undefined}>
                   <span className={s.pegangan} aria-hidden="true">⋮⋮</span>
                   <span className={s.intNama}>{a.label}{!per && <small>Belum ada data</small>}</span>
+                  {bisaUbah && kode !== "bimtek" && (
+                    <button type="button" className={s.editBaris} aria-label={`Ubah baris ${a.label}`} aria-expanded={menuBaris === kode}
+                      onClick={() => { setMenuBaris(menuBaris === kode ? null : kode); setYakinHapus(false); setSel(null); }}>
+                      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11 2.5l2.5 2.5L6 12.5H3.5V10z" /></svg>
+                    </button>
+                  )}
+                  {menuBaris === kode && (() => {
+                    const lokal = barisBaru.some((x) => x.toLowerCase() === a.label.toLowerCase());
+                    const adaLk = keg.some((k) => k.intervensi.toLowerCase() === a.label.toLowerCase());
+                    const bawaan = AKSI.some((x) => x.kode === kode);
+                    const tutup = () => { setMenuBaris(null); setYakinHapus(false); };
+                    return (
+                      <div className={`${s.menuBaris} ${idx > baris.length / 2 ? s.menuAtas : ""}`} role="dialog" aria-label={`Ubah baris ${a.label}`} draggable={false}
+                        onDragStart={(e) => e.preventDefault()}>
+                        <button type="button" className={s.selTutup} onClick={tutup} aria-label="Tutup">×</button>
+                        <b>{a.label}</b>
+                        {!bawaan && (
+                          <form onSubmit={async (e) => {
+                            e.preventDefault();
+                            const baru = String(new FormData(e.currentTarget).get("baru") ?? "").trim();
+                            if (!baru || baru === a.label) return;
+                            if (adaLk && !(await ubah(() => post("/api/dashboard/timeline/baris/ganti-nama", { intervensi: a.label, baru })))) return;
+                            setBarisBaru((b) => b.map((x) => (x === a.label ? baru : x)));
+                            tutup();
+                          }}>
+                            <label>Ganti nama baris</label>
+                            <div className={s.menuIsi}>
+                              <input name="baru" defaultValue={a.label} maxLength={80} />
+                              <button type="submit" disabled={simpan.jalan}>Simpan</button>
+                            </div>
+                          </form>
+                        )}
+                        <form onSubmit={async (e) => {
+                          e.preventDefault();
+                          const f = new FormData(e.currentTarget);
+                          const mulai = String(f.get("mulai") ?? ""), selesai = String(f.get("selesai") ?? "") || mulai;
+                          if (!mulai) return;
+                          if (await ubah(() => post("/api/dashboard/timeline/baris/rentang", { intervensi: a.label, mulai, selesai }))) {
+                            setBarisBaru((b) => b.filter((x) => x !== a.label));
+                            tutup();
+                          }
+                        }}>
+                          <label>Centang rentang tanggal</label>
+                          <div className={s.menuIsi}>
+                            <input type="date" name="mulai" required aria-label="Dari tanggal" />
+                            <span>s.d.</span>
+                            <input type="date" name="selesai" aria-label="Sampai tanggal" />
+                          </div>
+                          <button type="submit" className={s.menuUtama} disabled={simpan.jalan}>Centang minggu-minggunya</button>
+                        </form>
+                        {(adaLk || lokal) && (yakinHapus ? (
+                          <div className={s.menuHapus}>
+                            <span>Hapus semua centang baris ini?</span>
+                            <button type="button" className={s.selHapus} disabled={simpan.jalan} onClick={async () => {
+                              if (adaLk && !(await ubah(() => post("/api/dashboard/timeline/baris/hapus", { intervensi: a.label })))) return;
+                              setBarisBaru((b) => b.filter((x) => x !== a.label));
+                              tutup();
+                            }}>Ya, hapus</button>
+                            <button type="button" onClick={() => setYakinHapus(false)}>Batal</button>
+                          </div>
+                        ) : (
+                          <button type="button" className={s.selHapus} onClick={() => setYakinHapus(true)}>
+                            {bawaan ? "Kosongkan baris" : "Hapus baris"}
+                          </button>
+                        ))}
+                      </div>
+                    );
+                  })()}
                   <span className={s.geser}>
                     <button type="button" disabled={idx === 0} onClick={() => pindah(kode, idx - 1, baris)} aria-label={`Naikkan ${a.label}`}>▲</button>
                     <button type="button" disabled={idx === baris.length - 1} onClick={() => pindah(kode, idx + 1, baris)} aria-label={`Turunkan ${a.label}`}>▼</button>
@@ -508,13 +583,47 @@ export function TimelineView({ online = false }: { online?: boolean }) {
                 </div>
                 {minggu.map((m, i) => {
                   const isi = per?.[i] ?? [];
+                  const ubahSel = bisaUbah && kode !== "bimtek" && !(isi.length && isi.every((x) => x.file));
+                  const buka = sel?.kode === kode && sel.i === i;
+                  const tanda = isi.length > 0 && (
+                    <span className={s.cek} title={ubahSel ? undefined : isi.map((x) => x.nama).join("\n")}>
+                      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" /></svg>
+                      <small>{isi.map((x) => x.kode).filter(Boolean).join(", ") || (isi.length > 1 ? `${isi.length}×` : "")}</small>
+                    </span>
+                  );
                   return (
-                    <div key={m.mulai} className={`${s.intSel} ${per ? "" : s.intKosong}`}>
-                      {isi.length > 0 && (
-                        <span className={s.cek} tabIndex={0} title={isi.map((x) => x.nama).join("\n")}>
-                          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" /></svg>
-                          <small>{isi.map((x) => x.kode).filter(Boolean).join(", ") || (isi.length > 1 ? `${isi.length}×` : "")}</small>
-                        </span>
+                    <div key={m.mulai} className={`${s.intSel} ${per || ubahSel ? "" : s.intKosong}`}>
+                      {ubahSel ? (
+                        <button type="button" className={`${s.selTombol} ${buka ? s.selBuka : ""}`} disabled={simpan.jalan}
+                          aria-label={`${a.label} ${m.bulan} ${m.w}: ${isi.length ? "lihat / ubah" : "centang"}`}
+                          onClick={() => (isi.length ? setSel(buka ? null : { kode, i }) : void centang(a.label, m.mulai, true))}>
+                          {tanda || <span className={s.plus} aria-hidden="true">+</span>}
+                        </button>
+                      ) : tanda}
+                      {buka && (
+                        <div className={`${s.selPop} ${i > n / 2 ? s.selPopKanan : ""} ${idx > baris.length / 2 ? s.selPopAtas : ""}`} role="dialog" aria-label={`${a.label} ${m.bulan} ${m.w}`}>
+                          <header><b>{a.label}</b><span>{m.bulan} {m.w} · {tgl(m.mulai)} – {tgl(m.selesai)}</span></header>
+                          {isi.map((x) => x.file ? (
+                            <p key={x.nama} className={s.selKunci}>{x.nama}</p>
+                          ) : (
+                            <form key={x.id} className={s.selNama} onSubmit={(e) => {
+                              e.preventDefault();
+                              const nama = String(new FormData(e.currentTarget).get("nama") ?? "").trim();
+                              if (nama) void ubah(() => api(`/api/dashboard/timeline/kegiatan/${x.id}`, {
+                                method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ nama }) }));
+                            }}>
+                              <input name="nama" defaultValue={x.nama.split(" · ")[0]} maxLength={160} aria-label="Nama kegiatan" />
+                              <button type="submit" disabled={simpan.jalan}>Simpan</button>
+                            </form>
+                          ))}
+                          {isi.some((x) => !x.file) && (
+                            <button type="button" className={s.selHapus} disabled={simpan.jalan}
+                              onClick={async () => { if (await centang(a.label, m.mulai, false)) setSel(null); }}>
+                              Hapus centang minggu ini
+                            </button>
+                          )}
+                          <button type="button" className={s.selTutup} onClick={() => setSel(null)} aria-label="Tutup">×</button>
+                        </div>
                       )}
                     </div>
                   );
@@ -522,84 +631,80 @@ export function TimelineView({ online = false }: { online?: boolean }) {
               </div>
             );
           })}
-        </div>
-        </div>
-        {data.bisa_ubah && !online && (
-          <details className={l.wajib}>
-            <summary>Kelola kegiatan intervensi ({keg.length})</summary>
-            <form className={s.form} onSubmit={async (e) => {
+          {bisaUbah && (
+            <form className={s.barisBaru} onSubmit={(e) => {
               e.preventDefault();
-              const ok = await ubah(() => post("/api/dashboard/timeline/kegiatan", {
-                intervensi: namaBaru, kegiatan: form.kegiatan, mulai: form.mulai, selesai: form.selesai || form.mulai }));
-              if (ok) setForm((f) => ({ ...f, baru: "", kegiatan: "", mulai: "", selesai: "" }));
+              const nama = namaBaris.trim();
+              if (nama && !aksi.some((x) => x.label.toLowerCase() === nama.toLowerCase())) setBarisBaru((b) => [...b, nama]);
+              setNamaBaris("");
             }}>
-              <label>Baris intervensi
-                <select value={form.intervensi} onChange={(e) => setForm({ ...form, intervensi: e.target.value })}>
-                  {aksi.filter((a) => a.kode !== "bimtek").map((a) => <option key={a.kode} value={a.label}>{a.label}</option>)}
-                  <option value="__baru">+ Baris baru…</option>
-                </select>
-              </label>
-              {form.intervensi === "__baru" && (
-                <label>Nama baris baru
-                  <input value={form.baru} maxLength={80} required onChange={(e) => setForm({ ...form, baru: e.target.value })} />
-                </label>
-              )}
-              <label className={s.lebar}>Kegiatan
-                <input value={form.kegiatan} maxLength={160} placeholder="mis. Weekly meeting PIC"
-                  onChange={(e) => setForm({ ...form, kegiatan: e.target.value })} />
-              </label>
-              <label>Mulai
-                <input type="date" value={form.mulai} required onChange={(e) => setForm({ ...form, mulai: e.target.value })} />
-              </label>
-              <label>Selesai
-                <input type="date" value={form.selesai} min={form.mulai || undefined}
-                  onChange={(e) => setForm({ ...form, selesai: e.target.value })} />
-              </label>
-              <button type="submit" disabled={simpan.jalan || !namaBaru || !form.mulai}>{simpan.jalan ? "Menyimpan…" : "Tambah"}</button>
+              <input value={namaBaris} maxLength={80} placeholder="+ Tambah baris intervensi (mis. Sosialisasi RTL)"
+                onChange={(e) => setNamaBaris(e.target.value)} aria-label="Nama baris intervensi baru" />
+              {namaBaris.trim() && <button type="submit">Tambah</button>}
             </form>
-            {simpan.error && <Notice tone="bad" title="Gagal menyimpan">{simpan.error}</Notice>}
-            {keg.length > 0 && (
-              <div className={l.tabelWrap}>
-                <table className={l.tabel}>
-                  <thead><tr><th>Intervensi</th><th>Kegiatan</th><th>Tanggal</th><th /></tr></thead>
-                  <tbody>
-                    {[...keg].sort((a, b) => a.mulai.localeCompare(b.mulai)).map((k) => (
-                      <tr key={k.id || `${k.intervensi}${k.mulai}${k.kegiatan}`}>
-                        <td>{k.intervensi}</td>
-                        <td>{k.kegiatan}</td>
-                        <td>{tgl(k.mulai)}{k.selesai !== k.mulai && ` – ${tgl(k.selesai)}`}</td>
-                        <td>{k.id && (
-                          <button type="button" className={s.hapus} disabled={simpan.jalan}
-                            onClick={() => void ubah(() => api(`/api/dashboard/timeline/kegiatan/${k.id}`, { method: "DELETE" }))}>
-                            Hapus
-                          </button>
-                        )}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            <p className={s.catatan}>Disimpan di tab &quot;Intervensi Timeline&quot; di LK; bisa juga diubah langsung di sheet.</p>
-          </details>
-        )}
-        <details className={l.wajib}>
+          )}
+        </div>
+        </div>
+        {simpan.error && <Notice tone="bad" title="Gagal menyimpan">{simpan.error}</Notice>}
+        <details className={s.tabelDetail}>
           <summary>Lihat sebagai tabel</summary>
-          <div className={l.tabelWrap}>
-            <table className={l.tabel}>
-              <thead><tr><th>Komponen</th>{minggu.map((m) => <th key={m.mulai}>{m.bulan} {m.w}</th>)}</tr></thead>
-              <tbody>
-                {data.komponen.flatMap((k, komp) => (tab !== -1 && tab !== komp ? [] : garis).map((g) => (
-                  <tr key={`${k.no}${g.kode}`}>
-                    <td>{k.label} · {g.label}</td>
-                    {seri(g, komp).map(([p, v, pb], i) => (
-                      <td key={i} className={l.num}>{p == null || v == null || pb == null ? "–" : `${angka(v)} / ${angka(pb)} (${persen(p)})`}</td>
-                    ))}
-                  </tr>
-                )))}
-              </tbody>
-            </table>
-          </div>
+          {(() => {
+            // Mengikuti tab, periode, angkatan, dan Bimtek yang sedang dipilih
+            const jalan = minggu.map((_, i) => i).filter((i) => seri(garis[0], 0)[i]?.[0] != null);
+            const tabel = tab === -1
+              ? {
+                  judul: ["Komponen", ...jalan.map((i) => `${minggu[i].bulan} ${minggu[i].w}`)],
+                  baris: data.komponen.flatMap((k, komp) => garis.filter((g) => tampilLabel.includes(g.kode)).map((g) => ({
+                    kunci: `${k.no}${g.kode}`, label: tampilLabel.length > 1 ? `${k.label} · ${g.label}` : k.label, warna: g.warna,
+                    sel: jalan.map((i) => seri(g, komp)[i]),
+                  }))),
+                }
+              : {
+                  judul: ["Minggu", ...garis.map((g) => g.label)],
+                  baris: jalan.map((i) => ({
+                    kunci: String(i), label: `${minggu[i].bulan} ${minggu[i].w} · ${tgl(minggu[i].mulai)}`, warna: "",
+                    sel: garis.map((g) => seri(g, tab)[i]),
+                  })),
+                };
+            const unduh = () => {
+              const teks = [tabel.judul, ...tabel.baris.map((b) => [b.label, ...b.sel.map(([p, v, pb]) =>
+                p == null ? "" : `${p.toFixed(1).replace(".", ",")}% (${v}/${pb})`)])]
+                .map((r) => r.map((x) => `"${String(x).replace(/"/g, '""')}"`).join(";")).join("\n");
+              const url = URL.createObjectURL(new Blob(["\ufeff" + teks], { type: "text/csv;charset=utf-8" }));
+              const el = document.createElement("a");
+              el.href = url;
+              el.download = `timeline-${tab === -1 ? "semua-komponen" : data.komponen[tab].label.replace(/[^\w]+/g, "-")}.csv`;
+              el.click();
+              URL.revokeObjectURL(url);
+            };
+            return (
+              <>
+                <div className={s.tabelAtas}>
+                  <span>{tab === -1 ? "Persen per komponen tiap minggu" : `${data.komponen[tab].label}: persen dan jumlah sekolah tiap minggu`}
+                    {" · "}angkatan {angPilih.map((x) => x.replace("Angkatan ", "")).join(", ")}</span>
+                  <button type="button" onClick={unduh}>Unduh CSV</button>
+                </div>
+                <div className={s.tabelGulir}>
+                  <table className={s.tabelData}>
+                    <thead><tr>{tabel.judul.map((j, i) => <th key={i}>{j}</th>)}</tr></thead>
+                    <tbody>
+                      {tabel.baris.map((b) => (
+                        <tr key={b.kunci}>
+                          <th scope="row">{b.warna && <i style={{ background: b.warna }} />}{b.label}</th>
+                          {b.sel.map(([p, v, pb], i) => (
+                            <td key={i} title={v == null ? undefined : `${angka(v)} dari ${angka(pb ?? 0)} sekolah`}>
+                              {p == null ? "–" : persen(p)}
+                              {tab !== -1 && v != null && <small>{angka(v)} / {angka(pb ?? 0)}</small>}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            );
+          })()}
         </details>
       </section>
 

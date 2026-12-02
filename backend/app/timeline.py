@@ -14,7 +14,7 @@ Kegiatan intervensi lain (Sosialisasi, RTL, dst.) diinput dari halaman Timeline 
 import io
 import re
 import secrets
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import pandas as pd
@@ -165,29 +165,109 @@ def kegiatan() -> list[dict[str, str]]:
     return cache.get("lk2_kegiatan", 300, load)
 
 
-def tambah_kegiatan(intervensi: str, nama: str, mulai: str, selesai: str) -> dict[str, str]:
-    a, b = _tanggal(mulai), _tanggal(selesai or mulai)
-    if not intervensi.strip() or not a or not b:
-        raise ValueError("Intervensi dan tanggal mulai wajib diisi (format YYYY-MM-DD).")
-    if b < a:
-        raise ValueError("Tanggal selesai tidak boleh sebelum tanggal mulai.")
+def _tab_keg():
     ss = lk_baru._ss()
     if TAB_KEG not in [w.title for w in ss.worksheets()]:
         ss.add_worksheet(TAB_KEG, rows=200, cols=len(JUDUL_KEG))
         ss.values_update(f"'{TAB_KEG}'!A1", params={"valueInputOption": "RAW"}, body={"values": [JUDUL_KEG]})
-    baris = [intervensi.strip(), nama.strip() or intervensi.strip(), a.isoformat(), b.isoformat(), secrets.token_hex(4)]
+    return ss
+
+
+def _tambah_baris(ss, baris: list[list[str]]) -> None:
     ss.values_append(f"'{TAB_KEG}'!A1", params={"valueInputOption": "RAW", "insertDataOption": "INSERT_ROWS"},
-                     body={"values": [baris]})
+                     body={"values": baris})
+
+
+def ceklis(intervensi: str, senin: str, centang: bool, nama: str = "") -> None:
+    """Centang / hapus centang satu minggu (Senin-Minggu) pada baris intervensi di tab Intervensi Timeline.
+
+    Centang = tambah satu baris kegiatan selebar minggu itu (dilewati bila minggu itu sudah tercakup). Hapus centang =
+    keluarkan minggu itu dari setiap kegiatan baris itu: kegiatan yang seluruhnya di minggu itu dihapus, yang lebih
+    panjang dipotong atau dipecah dua (sisa sebelum dan sesudah minggu itu tetap)."""
+    intervensi = intervensi.strip()
+    a = _tanggal(senin)
+    if not intervensi or not a or a.weekday() != 0:
+        raise ValueError("Baris intervensi dan tanggal Senin (YYYY-MM-DD) wajib diisi.")
+    b = a + timedelta(days=6)
+    ss = _tab_keg()
+    v = ss.values_get(f"'{TAB_KEG}'!A2:E").get("values", [])
+    kena = []  # (nomor baris sheet, isi, mulai, selesai) untuk baris intervensi ini yang menyentuh minggu ini
+    for i, r in enumerate(v):
+        r = [str(x).strip() for x in r] + [""] * (5 - len(r))
+        m, z = _tanggal(r[2]), _tanggal(r[3]) or _tanggal(r[2])
+        if r[0].lower() == intervensi.lower() and m and z and m <= b and z >= a:
+            kena.append((i + 2, r, m, max(m, z)))
+    if centang:
+        if not kena:
+            _tambah_baris(ss, [[intervensi, nama.strip() or intervensi, a.isoformat(), b.isoformat(), secrets.token_hex(4)]])
+    else:
+        hapus, baru = [], []
+        for no, r, m, z in kena:
+            sisa = [(m, a - timedelta(days=1))] if m < a else []
+            sisa += [(b + timedelta(days=1), z)] if z > b else []
+            if not sisa:
+                hapus.append(no)
+                continue
+            ss.values_update(f"'{TAB_KEG}'!C{no}:D{no}", params={"valueInputOption": "RAW"},
+                             body={"values": [[sisa[0][0].isoformat(), sisa[0][1].isoformat()]]})
+            baru += [[r[0], r[1] or r[0], x.isoformat(), y.isoformat(), secrets.token_hex(4)] for x, y in sisa[1:]]
+        if baru:
+            _tambah_baris(ss, baru)
+        if hapus:  # dari bawah ke atas supaya nomor baris belum bergeser
+            sid = ss.worksheet(TAB_KEG).id
+            ss.batch_update({"requests": [{"deleteDimension": {"range": {
+                "sheetId": sid, "dimension": "ROWS", "startIndex": no - 1, "endIndex": no}}} for no in sorted(hapus, reverse=True)]})
     cache.drop("lk2_kegiatan")
-    return dict(zip(("intervensi", "kegiatan", "mulai", "selesai", "id"), baris))
 
 
-def hapus_kegiatan(id_: str) -> None:
-    ss = lk_baru._ss()
+def ubah_nama(id_: str, nama: str) -> None:
+    """Ganti nama/catatan kegiatan (kolom Kegiatan) berdasarkan ID."""
+    if not nama.strip():
+        raise ValueError("Nama kegiatan tidak boleh kosong.")
+    ss = _tab_keg()
     v = ss.values_get(f"'{TAB_KEG}'!E1:E").get("values", [])
     i = next((i for i, r in enumerate(v) if i > 0 and r and r[0] == id_), None)
     if i is None:
         raise ValueError("Kegiatan tidak ditemukan (mungkin sudah dihapus).")
-    ss.batch_update({"requests": [{"deleteDimension": {"range": {
-        "sheetId": ss.worksheet(TAB_KEG).id, "dimension": "ROWS", "startIndex": i, "endIndex": i + 1}}}]})
+    ss.values_update(f"'{TAB_KEG}'!B{i + 1}", params={"valueInputOption": "RAW"}, body={"values": [[nama.strip()]]})
+    cache.drop("lk2_kegiatan")
+
+
+def _baris_intervensi(ss, intervensi: str) -> list[int]:
+    """Nomor baris sheet (mulai 2) milik baris intervensi ini (nama tanpa beda huruf besar/kecil)."""
+    v = ss.values_get(f"'{TAB_KEG}'!A2:A").get("values", [])
+    return [i + 2 for i, r in enumerate(v) if r and str(r[0]).strip().lower() == intervensi.strip().lower()]
+
+
+def rentang(intervensi: str, mulai: str, selesai: str, nama: str = "") -> None:
+    """Centang semua minggu dalam rentang tanggal: satu kegiatan mulai-selesai (diperlebar ke Senin-Minggu)."""
+    a, b = _tanggal(mulai), _tanggal(selesai or mulai)
+    if not intervensi.strip() or not a or not b:
+        raise ValueError("Baris intervensi dan tanggal mulai wajib diisi (format YYYY-MM-DD).")
+    if b < a:
+        raise ValueError("Tanggal selesai tidak boleh sebelum tanggal mulai.")
+    a, b = a - timedelta(days=a.weekday()), b + timedelta(days=6 - b.weekday())
+    _tambah_baris(_tab_keg(), [[intervensi.strip(), nama.strip() or intervensi.strip(), a.isoformat(), b.isoformat(),
+                                secrets.token_hex(4)]])
+    cache.drop("lk2_kegiatan")
+
+
+def ganti_baris(intervensi: str, baru: str) -> None:
+    """Ganti nama baris intervensi di semua kegiatannya (kolom Intervensi)."""
+    if not baru.strip():
+        raise ValueError("Nama baris baru tidak boleh kosong.")
+    ss = _tab_keg()
+    for no in _baris_intervensi(ss, intervensi):
+        ss.values_update(f"'{TAB_KEG}'!A{no}", params={"valueInputOption": "RAW"}, body={"values": [[baru.strip()]]})
+    cache.drop("lk2_kegiatan")
+
+
+def hapus_baris(intervensi: str) -> None:
+    """Hapus semua kegiatan baris intervensi ini dari tab Intervensi Timeline."""
+    ss = _tab_keg()
+    nomor = _baris_intervensi(ss, intervensi)
+    if nomor:  # dari bawah ke atas supaya nomor baris belum bergeser
+        sid = ss.worksheet(TAB_KEG).id
+        ss.batch_update({"requests": [{"deleteDimension": {"range": {
+            "sheetId": sid, "dimension": "ROWS", "startIndex": no - 1, "endIndex": no}}} for no in sorted(nomor, reverse=True)]})
     cache.drop("lk2_kegiatan")
