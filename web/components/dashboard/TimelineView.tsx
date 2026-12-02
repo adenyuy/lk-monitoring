@@ -9,12 +9,18 @@ import s from "./timeline.module.css";
 
 /** [persen, pembilang, pembagi] satu minggu; null = minggu belum berjalan. */
 type Titik = [number | null, number | null, number | null];
+/** Data dari server: jumlah sekolah per kurva per angkatan, per komponen per minggu [pembilang, pembagi]. */
+type Mentah = Omit<Timeline, "kurva" | "dampak"> & {
+  angkatan: string[];
+  kurva: Record<string, Record<string, [number | null, number | null][][]>>;
+};
+/** Tampilan: angkatan terpilih sudah dijumlah, persen dihitung. */
 type Timeline = {
   minggu: { ke: number; label: string; senin: string }[];
   komponen: { no: number; label: string; pembagi: string }[];
   /** Per kurva: per komponen (urut `komponen`) per minggu. */
-  kurva: Record<string, { jml: number; k: Titik[][] }>;
-  bimtek: { pin: string; ke: number; mulai: string; selesai: string; peserta: number }[];
+  kurva: Record<string, { k: Titik[][] }>;
+  bimtek: { pin: string; ke: number }[];
   intervensi: { ke: number; nama: string; catatan: string | null }[];
   dampak: Dampak[];
   ditarik: string | null;
@@ -25,7 +31,7 @@ type Timeline = {
   bisa_ubah?: boolean;
 };
 type Dampak = {
-  pin: string; intervensi: string; minggu_intervensi: string; no_komponen: number;
+  pin: string; ke: number; intervensi: string; minggu_intervensi: string; no_komponen: number;
   laju_sebelum: number | null; laju_sesudah: number | null;
   laju_tidak_diundang_sebelum: number | null; laju_tidak_diundang_sesudah: number | null;
   dampak_poin_per_minggu: number | null; intervensi_lain_di_jendela: string | null; keterangan: string | null;
@@ -76,9 +82,54 @@ const tambahHari = (t: string, n: number) => {
   return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
 };
 
+/** Jumlahkan angkatan terpilih (pembilang & pembagi dulu, baru dibagi) lalu hitung laju sebelum/sesudah tiap intervensi:
+ *  jendela 2 minggu (awal = 3 minggu sebelum, titik tengah = minggu sebelum intervensi, akhir = minggu sesudahnya). */
+function gabung(m: Mentah, ang: string[]): Timeline {
+  const kurva: Timeline["kurva"] = {};
+  for (const [nm, per] of Object.entries(m.kurva)) {
+    const ada = ang.filter((a) => per[a]);
+    if (!ada.length) continue;
+    kurva[nm] = {
+      k: m.komponen.map((_, c) => m.minggu.map((_, i) => {
+        const isi = ada.map((a) => per[a][c][i]);
+        if (isi.some(([v, pb]) => v == null || pb == null)) return [null, null, null] as Titik;
+        const v = isi.reduce((t, x) => t + x[0]!, 0), pb = isi.reduce((t, x) => t + x[1]!, 0);
+        return [pb ? (v / pb) * 100 : null, v, pb] as Titik;
+      })),
+    };
+  }
+  const idx = (ke: number) => m.minggu.findIndex((x) => x.ke === ke);
+  const pct = (nm: string, c: number, i: number) => kurva[nm]?.k[c][i]?.[0] ?? null;
+  const lajuDari = (nm: string, c: number, i: number) => {
+    const a = pct(nm, c, i - 3), t = pct(nm, c, i - 1), z = pct(nm, c, i + 1);
+    return [a == null || t == null ? null : (t - a) / 2, t == null || z == null ? null : (z - t) / 2];
+  };
+  const penanda = [
+    ...m.bimtek.map((b) => ({ pin: b.pin, ke: b.ke, nama: `Bimtek Pelaporan ${b.pin.slice(1)}`, bimtek: true })),
+    ...m.intervensi.map((v) => ({ pin: `P${v.ke}`, ke: v.ke, nama: v.nama, bimtek: false })),
+  ];
+  const dampak: Dampak[] = penanda.flatMap((p) => m.komponen.map((k, c) => {
+    const i = idx(p.ke);
+    const [ls, lz] = lajuDari(p.bimtek ? `Bimtek Pelaporan ${p.pin.slice(1)}` : OVERALL, c, i);
+    const [ts, tz] = p.bimtek ? lajuDari(TIDAK, c, i) : [null, null];
+    const dampak = ls == null || lz == null ? null
+      : p.bimtek ? (ts == null || tz == null ? null : (lz - ls) - (tz - ts)) : lz - ls;
+    const lain = penanda.filter((x) => x !== p && x.ke >= p.ke - 2 && x.ke <= p.ke + 1).map((x) => x.nama);
+    const w = m.minggu[i];
+    return {
+      pin: p.pin, ke: p.ke, intervensi: p.nama, minggu_intervensi: w ? `${w.label} (${tgl(w.senin)})` : "",
+      no_komponen: k.no, laju_sebelum: ls, laju_sesudah: lz, laju_tidak_diundang_sebelum: ts, laju_tidak_diundang_sesudah: tz,
+      dampak_poin_per_minggu: dampak, intervensi_lain_di_jendela: lain.join("; ") || null,
+      keterangan: lz == null ? "Belum ada data sesudah intervensi." : null,
+    };
+  }));
+  return { ...m, kurva, dampak };
+}
+
 /** Timeline mingguan (Senin–Minggu) Agustus–Desember per komponen, dari workbook data tren aplikasi pusat. */
 export function TimelineView({ online = false }: { online?: boolean }) {
-  const [asli, setAsli] = useState<Timeline | null>(null);
+  const [asli, setAsli] = useState<Mentah | null>(null);
+  const [ang, setAng] = useState<string[] | null>(null); // null = bawaan (semua kecuali Angkatan 4)
   const [rentang, setRentang] = useState<{ dari: number | null; sampai: number | null }>({ dari: null, sampai: null });
   const [error, setError] = useState<{ status: number; pesan: string } | null>(null);
   const [bt, setBt] = useState("");
@@ -126,7 +177,7 @@ export function TimelineView({ online = false }: { online?: boolean }) {
     });
   };
 
-  const muat = () => api<Timeline>("/api/dashboard/timeline").then(setAsli);
+  const muat = () => api<Mentah>("/api/dashboard/timeline").then(setAsli);
   useEffect(() => {
     muat().catch((e) =>
       setError({ status: e instanceof ApiError ? e.status : 0, pesan: e instanceof Error ? e.message : String(e) }));
@@ -180,9 +231,12 @@ export function TimelineView({ online = false }: { online?: boolean }) {
   const ke0 = rentang.dari ?? asli.minggu[0].ke, ke1 = rentang.sampai ?? asli.minggu.at(-1)!.ke;
   const awal = Math.max(0, asli.minggu.findIndex((m) => m.ke === Math.min(ke0, ke1)));
   const akhir = asli.minggu.findIndex((m) => m.ke === Math.max(ke0, ke1));
+  // Angkatan 4 tidak ikut bawaan: belum ada yang diundang bimtek dan baru mulai, jadi menarik turun kurva pembanding
+  const angPilih = ang ?? asli.angkatan.filter((a) => a !== "Angkatan 4");
+  const penuh = gabung(asli, angPilih);
   const data: Timeline = {
-    ...asli, minggu: asli.minggu.slice(awal, akhir + 1),
-    kurva: Object.fromEntries(Object.entries(asli.kurva).map(([k, v]) => [k, { ...v, k: v.k.map((x) => x.slice(awal, akhir + 1)) }])),
+    ...penuh, minggu: penuh.minggu.slice(awal, akhir + 1),
+    kurva: Object.fromEntries(Object.entries(penuh.kurva).map(([k, v]) => [k, { k: v.k.map((x) => x.slice(awal, akhir + 1)) }])),
   };
 
   const n = data.minggu.length;
@@ -215,7 +269,7 @@ export function TimelineView({ online = false }: { online?: boolean }) {
   const perBaris = (kode: string): Isi[][] | undefined => {
     if (kode === "bimtek") {
       return data.bimtek.length ? minggu.map((m) => data.bimtek.filter((b) => b.ke === m.ke)
-        .map((b) => ({ kode: b.pin, nama: `Bimtek Pelaporan ${b.pin.slice(1)} · ${tgl(b.mulai)} – ${tgl(b.selesai)}` }))) : undefined;
+        .map((b) => ({ kode: b.pin, nama: `Bimtek Pelaporan ${b.pin.slice(1)}` }))) : undefined;
     }
     const dariFile = data.intervensi.filter((v) => kodeDari(v.nama) === kode);
     const dariKeg = keg.filter((k) => kodeDari(k.intervensi) === kode);
@@ -231,10 +285,7 @@ export function TimelineView({ online = false }: { online?: boolean }) {
   const gaya = { "--n": n } as CSSProperties;
   const tampilLabel = LABEL.find((x) => x.kode === lbl)!.garis;
   // Laju sebelum/sesudah (Query 4) per minggu intervensi
-  const mingguLaju = (r: Dampak) => {
-    const ke = r.pin.startsWith("B") ? data.bimtek.find((b) => b.pin === r.pin)?.ke : Number(r.pin.slice(1));
-    return ke == null ? -1 : data.minggu.findIndex((m) => m.ke === ke);
-  };
+  const mingguLaju = (r: Dampak) => data.minggu.findIndex((m) => m.ke === r.ke);
   const lajuDi = (komp: number, i: number) =>
     data.dampak.filter((r) => r.no_komponen === data.komponen[komp].no && mingguLaju(r) === i);
 
@@ -263,6 +314,20 @@ export function TimelineView({ online = false }: { online?: boolean }) {
           </div>
         </div>
         <div className={s.f}>
+          <span>Angkatan</span>
+          <div className={`${s.seg} ${s.multi}`} role="group" aria-label="Angkatan (bisa pilih lebih dari satu)">
+            {asli.angkatan.map((a) => {
+              const on = angPilih.includes(a);
+              return (
+                <button key={a} type="button" aria-pressed={on} title={a}
+                  onClick={() => { if (!on || angPilih.length > 1) { setAng(on ? angPilih.filter((x) => x !== a) : [...angPilih, a].sort()); setKlik(null); } }}>
+                  <i aria-hidden="true">{on ? "✓" : "✕"}</i>{a.replace("Angkatan ", "")}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <div className={s.f}>
           <span>Angka persen</span>
           <div className={s.seg} role="group" aria-label="Angka persen">
             {LABEL.map((x) => <button key={x.kode} type="button" aria-pressed={lbl === x.kode} onClick={() => setLbl(x.kode)}>{x.label}</button>)}
@@ -279,7 +344,7 @@ export function TimelineView({ online = false }: { online?: boolean }) {
           </div>
         )}
         <div className={s.f}>
-          <span>Penanda intervensi</span>
+          <span title="Penanda intervensi (B1, WM, ...) di grafik">Penanda</span>
           <button type="button" className={s.saklar} role="switch" aria-checked={tandaLaju}
             onClick={() => { setTandaLaju(!tandaLaju); setKlik(null); }}>
             <i aria-hidden="true" />{tandaLaju ? "Tampil" : "Sembunyi"}
@@ -303,7 +368,8 @@ export function TimelineView({ online = false }: { online?: boolean }) {
               <div className={s.infoIsi}>
                 <b>Tentang timeline ini</b>
                 <ul>
-                  <li>Semua angkatan, kumulatif sampai hari Minggu tiap pekan.</li>
+                  <li>Angkatan sesuai filter (bawaan tanpa Angkatan 4: belum ada yang diundang bimtek dan baru mulai). Kumulatif sampai hari Minggu tiap pekan.</li>
+                  <li>Persen gabungan angkatan = jumlah sekolah dijumlah dulu, baru dibagi.</li>
                   <li>Pembagi Lap. Pendahuluan = sekolah sudah PKS.</li>
                   <li>Pembagi Mingguan/Bulanan (komplit) = sekolah dinilai (punya laporan lewat batas).</li>
                   <li>Pembagi lainnya = sekolah sudah salur tahap 1.</li>
@@ -389,7 +455,7 @@ export function TimelineView({ online = false }: { online?: boolean }) {
                     );
                   })}
                   {klik?.no === k.no && (
-                    <LajuPopover data={asli} komp={komp} i={klik.i + awal} rows={lajuDi(komp, klik.i)}
+                    <LajuPopover data={penuh} komp={komp} i={klik.i + awal} rows={lajuDi(komp, klik.i)}
                       gaya={klik.i < n / 2 ? { left: `calc(${((klik.i + 1) / n) * 100}% + 6px)` } : { right: `calc(${((n - klik.i) / n) * 100}% + 6px)` }}
                       onTutup={() => setKlik(null)} />
                   )}
@@ -538,7 +604,7 @@ export function TimelineView({ online = false }: { online?: boolean }) {
 
       <p className={s.catatan}>
         Sumber: kurva &quot;Tren Mingguan per Komponen&quot;, halaman Pemantauan Kinerja Konstruksi (Tab Pusat){data.file && ` · file ${data.file}`}.
-        Semua angkatan. Satu pekan = Senin–Minggu; minggu terakhir baru berisi data s.d. hari penarikan. Diundang = sekolah yang
+        Angkatan sesuai filter (bawaan Angkatan 1–3). Satu pekan = Senin–Minggu; minggu terakhir baru berisi data s.d. hari penarikan. Diundang = sekolah yang
         diundang Bimtek Pelaporan tahap mana pun (kehadiran tidak tercatat); diundang + tidak diundang = semua sekolah. Persen
         Mingguan/Bulanan (komplit) bisa turun saat laporan baru lewat batas. Riwayat disusun ulang dari tanggal yang tercatat,
         dan tanggal kirim pendahuluan/mingguan/bulanan adalah perkiraan.
