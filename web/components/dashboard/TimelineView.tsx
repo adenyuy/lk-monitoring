@@ -88,6 +88,7 @@ export function TimelineView({ online = false }: { online?: boolean }) {
   const [unggah, setUnggah] = useState<{ jalan: boolean; error?: string }>({ jalan: false });
   const [lbl, setLbl] = useState("");
   const [tandaLaju, setTandaLaju] = useState(true);
+  const [tab, setTab] = useState(-1); // -1 = semua komponen, selain itu indeks komponen
   const [klik, setKlik] = useState<{ no: number; i: number } | null>(null);
   const [form, setForm] = useState({ intervensi: AKSI[1].label, baru: "", kegiatan: "", mulai: "", selesai: "" });
   const [simpan, setSimpan] = useState<{ jalan: boolean; error?: string }>({ jalan: false });
@@ -286,6 +287,13 @@ export function TimelineView({ online = false }: { online?: boolean }) {
         </div>
       </div>
 
+      <div className={s.tabs} role="tablist" aria-label="Komponen">
+        {[{ no: -1, label: "Semua komponen" }, ...data.komponen.map((k, i) => ({ no: i, label: k.label }))].map((t) => (
+          <button key={t.no} type="button" role="tab" aria-selected={tab === t.no}
+            onClick={() => { setTab(t.no); setKlik(null); setHover(null); }}>{t.label}</button>
+        ))}
+      </div>
+
       <section className={d.card}>
         <div className={d.cardHead}>
           <div className={s.judulInfo}>
@@ -319,7 +327,7 @@ export function TimelineView({ online = false }: { online?: boolean }) {
             </div>
           ))}
 
-          {data.komponen.map((k, komp) => {
+          {data.komponen.map((k, komp) => (tab === -1 || tab === komp) && (() => {
             const per = garis.map((g) => {
               const sr = seri(g, komp);
               return { ...g, p: sr.map((v) => v[0]), v: sr.map((v) => v[1]), pb: sr.map((v) => v[2]) };
@@ -335,12 +343,15 @@ export function TimelineView({ online = false }: { online?: boolean }) {
                   <b>{k.label}</b>
                   {akhir && <span>{persen(akhir.v)} · {angka(per[0].v[akhir.i] ?? 0)} sekolah</span>}
                 </div>
-                <div className={s.plot} onMouseLeave={() => setHover(null)}
+                <div className={`${s.plot} ${tab === komp ? s.plotBesar : ""}`} onMouseLeave={() => setHover(null)}
                   style={h !== null || klik?.no === k.no ? { zIndex: 1 } : undefined}>
                   {h !== null && <span className={s.sorot} style={{ left: `${(h / n) * 100}%` }} />}
                   <span className={s.y100}>100%</span><span className={s.y0}>0</span>
+                  {tab === komp && [20, 40, 60, 80].map((v) => (
+                    <span key={v} className={s.yBantu} style={{ top: `calc(18px + (100% - 32px) * ${1 - v / 100})` }}>{v}%</span>
+                  ))}
                   <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-                    <line x1="0" x2="100" y1="50" y2="50" className={s.bantu} />
+                    {(tab === komp ? [20, 40, 60, 80] : [50]).map((v) => <line key={v} x1="0" x2="100" y1={v} y2={v} className={s.bantu} />)}
                     {[...per].sort((a, b) => URUT_GARIS.indexOf(a.kode) - URUT_GARIS.indexOf(b.kode)).map((g) => (
                       <polyline key={g.kode} points={titikDari(g.p).map((t) => `${t.x},${t.y}`).join(" ")} className={s.garis}
                         style={{ stroke: g.warna, strokeDasharray: g.kode === "undang" ? "5 4" : undefined }} />
@@ -408,7 +419,7 @@ export function TimelineView({ online = false }: { online?: boolean }) {
                 </div>
               </div>
             );
-          })}
+          })())}
 
           <div className={`${s.sudut} ${s.intHead}`}><b>Intervensi</b><small>seret baris untuk menukar</small></div>
           <div className={s.intJudul}>Kegiatan tiap minggu</div>
@@ -511,7 +522,7 @@ export function TimelineView({ online = false }: { online?: boolean }) {
             <table className={l.tabel}>
               <thead><tr><th>Komponen</th>{minggu.map((m) => <th key={m.mulai}>{m.bulan} {m.w}</th>)}</tr></thead>
               <tbody>
-                {data.komponen.flatMap((k, komp) => garis.map((g) => (
+                {data.komponen.flatMap((k, komp) => (tab !== -1 && tab !== komp ? [] : garis).map((g) => (
                   <tr key={`${k.no}${g.kode}`}>
                     <td>{k.label} · {g.label}</td>
                     {seri(g, komp).map(([p, v, pb], i) => (
