@@ -353,16 +353,27 @@ class _Cache:
     def __init__(self) -> None:
         self._data: dict[str, tuple[float, Any]] = {}
         self._lock = threading.Lock()
+        self._memuat: dict[str, threading.RLock] = {}
 
     def get(self, key: str, ttl: int, loader: Callable[[], Any], refresh: bool = False) -> Any:
+        mulai = time.time()
         with self._lock:
             hit = self._data.get(key)
-            if hit and not refresh and time.time() - hit[0] < ttl:
+            if hit and not refresh and mulai - hit[0] < ttl:
                 return hit[1]
-        value = loader()
-        with self._lock:
-            self._data[key] = (time.time(), value)
-        return value
+            kunci = self._memuat.setdefault(key, threading.RLock())
+        # Satu key dimuat satu thread saja: permintaan serentak (halaman + chat-refresh + pendengar) dulu memuat
+        # data yang sama berbarengan, membanjiri Google dan saling memutus koneksi bersama (_KlienUlang._segarkan).
+        with kunci:
+            with self._lock:
+                hit = self._data.get(key)
+                # refresh: pakai hasil thread lain hanya bila dimuat setelah permintaan ini masuk
+                if hit and (hit[0] >= mulai if refresh else time.time() - hit[0] < ttl):
+                    return hit[1]
+            value = loader()
+            with self._lock:
+                self._data[key] = (time.time(), value)
+            return value
 
     def clear(self) -> None:
         with self._lock:
