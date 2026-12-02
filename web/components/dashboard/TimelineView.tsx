@@ -52,11 +52,12 @@ const AKSI = [
 const KUNCI_URUT = "lkm-timeline-urutan";
 
 const OVERALL = "Overall", DIUNDANG = "Diundang Bimtek (semua tahap)", TIDAK = "Tidak Diundang Bimtek";
-// Tiga garis per komponen (warna kategorikal tetap, lolos cek CVD; identitas juga lewat legenda + tabel)
+// Tiga garis: biru semua, hijau diundang (putus-putus), merah tidak diundang. Lolos cek CVD all-pairs (merah-hijau ΔE 8,3:
+// batas bawah, aman karena garis diundang putus-putus + legenda + tabel)
 const GARIS = [
   { kode: "", kurva: OVERALL, label: "Semua sekolah", warna: "#257de0" },
-  { kode: "undang", kurva: DIUNDANG, label: "Diundang Bimtek Pelaporan", warna: "#f47230" },
-  { kode: "tidak", kurva: TIDAK, label: "Tidak diundang bimtek", warna: "#00b894" },
+  { kode: "undang", kurva: DIUNDANG, label: "Diundang Bimtek Pelaporan", warna: "#008a17" },
+  { kode: "tidak", kurva: TIDAK, label: "Tidak diundang bimtek", warna: "#ec4647" },
 ];
 // Urutan gambar garis (terakhir = paling atas): garis peserta putus-putus di atas "semua" supaya tetap terlihat bila berimpit
 const URUT_GARIS = ["tidak", "", "undang"];
