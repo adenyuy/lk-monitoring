@@ -1,0 +1,87 @@
+/* Dashboard › Bimtek (StatusBimtek.tsx). Kartu & tabel dasar dari online.module.css. */
+
+.kepala h1 { font-size: 26px; font-weight: 600; letter-spacing: -0.01em; }
+.kepala p { margin-top: 4px; font-size: 13.5px; color: var(--muted); }
+
+/* ---------- saringan: tombol segmen dengan jumlah sekolah ---------- */
+/* Bimtek & Angkatan selalu berdampingan (dipisah garis); bertumpuk hanya di layar sempit */
+.saring { display: grid; grid-template-columns: auto auto; justify-content: start; padding: 14px 18px; background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--radius-panel); }
+.grup { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.grup + .grup { margin-left: 24px; padding-left: 24px; border-left: 1px solid var(--line-soft); }
+.grupJudul { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.pilihan { display: flex; flex-wrap: wrap; gap: 6px; }
+.pilihan button { position: relative; display: inline-flex; align-items: baseline; gap: 8px; padding: 7px 12px 9px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font: inherit; font-size: 13px;
+  color: var(--ink); cursor: pointer; transition: border-color .15s, background-color .15s; }
+.pilihan button b { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12.5px; }
+.pilihan button:hover:not(:disabled) { border-color: #2346a0; }
+.pilihan button:focus-visible { outline: 2px solid #2346a0; outline-offset: 2px; }
+.pilihan button:disabled { opacity: .45; cursor: default; }
+.pilihan button[aria-pressed="true"] { background: #2346a0; border-color: #2346a0; color: #fff; }
+.pilihan button[aria-pressed="true"] b { color: #dbe4fb; }
+/* bar distribusi kecil di dasar tombol angkatan */
+.mini { position: absolute; left: 12px; right: 12px; bottom: 4px; height: 3px; border-radius: 99px; background: #e8edf7; overflow: hidden; }
+.mini > i { display: block; height: 100%; background: #2346a0; border-radius: 99px; }
+.pilihan button[aria-pressed="true"] .mini { background: rgb(255 255 255 / 25%); }
+.pilihan button[aria-pressed="true"] .mini > i { background: #fff; }
+
+/* ---------- komposisi status ---------- */
+.ringkas { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 28px; margin-bottom: 18px; }
+.angkaUtama { display: flex; flex-direction: column; gap: 2px; }
+.angkaUtama strong { font-size: 40px; line-height: 1; font-weight: 600; color: #2346a0; font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em; }
+.angkaUtama span { font-size: 13px; color: var(--muted); }
+.batang { display: flex; height: 18px; gap: 2px; border-radius: 6px; overflow: hidden; background: var(--line-soft); }
+.batang > span { min-width: 3px; transition: opacity .2s; }
+.pudar { opacity: .2; }
+
+.legenda { list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 28px; }
+.legenda button { width: 100%; display: grid; grid-template-columns: 10px minmax(0, 1fr) 56px 52px; align-items: center; gap: 12px;
+  padding: 9px 10px; border: 0; border-radius: 8px; background: none; font: inherit; font-size: 13.5px; color: var(--ink);
+  text-align: left; cursor: pointer; }
+.legenda button:hover:not(:disabled) { background: #f2f5fc; }
+.legenda button:focus-visible { outline: 2px solid #2346a0; outline-offset: 1px; }
+.legenda button:disabled { opacity: .45; cursor: default; }
+.legenda button[aria-pressed="true"] { background: #e8eefb; box-shadow: inset 0 0 0 1px #2346a0; }
+.legenda i { width: 10px; height: 10px; border-radius: 3px; }
+.legLabel small { display: block; font-size: 11.5px; color: var(--muted); }
+.legenda b { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.legenda em { text-align: right; font-style: normal; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* ---------- tabel sekolah ---------- */
+.tabelKepala { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 16px; margin-bottom: 12px; }
+.tabelKepala h2 { font-size: 15px; font-weight: 600; }
+.tabelKepala h2 span { margin-left: 6px; font-size: 13px; font-weight: 400; color: var(--muted); }
+.alat { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.alat input { width: 280px; height: 36px; margin: 0; font-size: 13px; }
+.saringKomp { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 0 14px; margin-bottom: 4px;
+  border-top: 1px solid var(--line-soft); }
+.kecil button { padding: 5px 10px; font-size: 12.5px; border-radius: 99px; gap: 6px; }
+.kecil button b { font-size: 12px; }
+.hapusStatus { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid #2346a0;
+  border-radius: 99px; background: #e8eefb; color: #2346a0; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.hapusStatus:focus-visible { outline: 2px solid #2346a0; outline-offset: 2px; }
+.tabel td { vertical-align: top; }
+.tabel tbody tr:hover td { background: #f8faff; }
+.tengah { text-align: center !important; }
+.tengah small { margin-top: 2px; }
+.sekolah { min-width: 240px; }
+.fasil { font-size: 13px; color: var(--muted); min-width: 140px; }
+.status { font-size: 12.5px; min-width: 170px; }
+.status i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+.baik, .buruk, .netral { display: inline-block; min-width: 54px; padding: 2px 8px; border-radius: 6px; font-size: 12px;
+  font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.baik { background: #eef3fd; color: #2346a0; }
+.buruk { background: #fdecea; color: #b42318; }
+.netral { color: var(--muted); font-weight: 400; }
+.lagi { display: flex; align-items: center; gap: 12px; margin-top: 14px; font-size: 12.5px; color: var(--muted); }
+
+@media (max-width: 760px) {
+  .ringkas { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .legenda { grid-template-columns: minmax(0, 1fr); }
+  .saring { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .grup + .grup { margin-left: 0; padding-left: 0; border-left: 0; }
+  .alat input { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) { .batang > span, .pilihan button { transition: none; } }

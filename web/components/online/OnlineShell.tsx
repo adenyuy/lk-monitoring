@@ -9,6 +9,7 @@ import s from "./online.module.css";
 
 const TAB = [
   { href: "/dashboard/", label: "Dashboard" },
+  { href: "/peserta-bimtek/", label: "Bimtek" },
   { href: "/timeline/", label: "Timeline" },
   { href: "/ranking/", label: "Ranking" },
 ];

@@ -8,10 +8,11 @@ import s from "./submenu.module.css";
 
 const TAB = [
   { href: "/dashboard/", label: "Ringkasan" },
-  { href: "/ranking/", label: "Ranking" },
-  { href: "/paparan/", label: "Paparan" },
+  { href: "/peserta-bimtek/", label: "Bimtek" },
   { href: "/timeline/", label: "Timeline" },
+  { href: "/ranking/", label: "Ranking" },
   { href: "/log/", label: "Log" },
+  { href: "/paparan/", label: "Paparan" },
 ];
 
 export function SubMenu() {

@@ -28,10 +28,11 @@ sys.path.insert(0, str(_REPO / "backend"))
 os.environ.setdefault("LKM_DATA_DIR", str(Path(tempfile.gettempdir()) / "lkm-online"))
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request  # noqa: E402
+from fastapi.middleware.gzip import GZipMiddleware  # noqa: E402
 from fastapi.responses import JSONResponse, RedirectResponse  # noqa: E402
 from google.oauth2 import service_account  # noqa: E402
 
-from app import google_auth, komunikasi, lk_baru, ranking, rekap_bimtek, schedule, todo  # noqa: E402
+from app import google_auth, komunikasi, lk_baru, ranking, rekap_bimtek, schedule, status_bimtek, todo  # noqa: E402
 from app.routers import dashboard  # noqa: E402
 from app.routers.lkb import _jalan  # noqa: E402
 from app.sheets import normalize_petugas  # noqa: E402
@@ -62,6 +63,7 @@ if os.environ.get("LKM_ONLINE_LOKAL") != "1":
     google_auth.credentials = _kredensial
 
 app = FastAPI(title="LK Monitoring – Dashboard online", docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(GZipMiddleware, minimum_size=1000)  # status-bimtek ~3 MB JSON; batas respons Vercel 4,5 MB
 
 
 @app.middleware("http")
@@ -259,3 +261,9 @@ def timeline_() -> dict[str, Any]:
 def ranking_(bimtek: str = Query("", max_length=60), _: str = Depends(auth.wajib_login)) -> dict[str, Any]:
     """Ranking PIC untuk semua email yang diizinkan masuk (LKM_IZIN_EMAIL)."""
     return _jalan(ranking.ambil, bimtek)
+
+
+@app.get("/api/dashboard/status-bimtek")
+def status_bimtek_(_: str = Depends(auth.wajib_login)) -> dict[str, Any]:
+    """Status peserta Bimtek Pelaporan hari ini per sekolah (cluster masalah pertama)."""
+    return _jalan(status_bimtek.hitung)

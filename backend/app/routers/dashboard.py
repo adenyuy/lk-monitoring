@@ -14,7 +14,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
-from .. import bimtek_lap, cutoff_baru, komunikasi, lk_baru, ranking, rekap_bimtek, schedule, timeline, todo
+from .. import bimtek_lap, cutoff_baru, komunikasi, lk_baru, ranking, rekap_bimtek, schedule, status_bimtek, timeline, todo
 from ..access import Access
 from ..sheets import normalize_petugas
 from .deps import require_access
@@ -511,6 +511,12 @@ def kegiatan_ubah(id_: str, req: NamaReq, acc: Access = Depends(require_access))
 def ranking_pic(bimtek: str = Query("", max_length=60), _: Access = Depends(require_access)) -> dict[str, Any]:
     """Ranking PIC: terbuka untuk semua pengguna yang terdaftar di sheet Akses."""
     return {**_jalan(ranking.ambil, bimtek), "saya": komunikasi.petugas_saya()}
+
+
+@router.get("/status-bimtek")
+def status_bimtek_(_: Access = Depends(require_access)) -> dict[str, Any]:
+    """Status peserta Bimtek Pelaporan hari ini per sekolah (cluster masalah pertama)."""
+    return _jalan(status_bimtek.hitung)
 
 
 @router.get("/log-progres")
