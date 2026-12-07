@@ -1,4 +1,5 @@
-"""Template blast dari sheet "Draft Broadcast Tim Monitoring": setiap tab berawalan "BC - " jadi satu template.
+"""Template blast dari sheet "Draft Broadcast Tim Monitoring": setiap tab berawalan "BC - " yang tidak disembunyikan jadi
+satu template.
 
 Isi tab dibuat rumus di sheet: satu baris per PIC + fasilitator (atau koordinator untuk tab koordinator) dengan pesan
 siap kirim yang sudah berisi daftar sekolah masing-masing. Aplikasi hanya mengambil baris milik petugas ini dan
@@ -120,7 +121,7 @@ def baca(petugas: str, refresh: bool = False) -> list[dict[str, Any]]:
     def load() -> list[dict[str, Any]]:
         try:
             ss = gspread_client().open_by_key(sid)
-            tabs = [w.title for w in ss.worksheets() if tab_bc(w.title)]
+            tabs = [w.title for w in ss.worksheets() if tab_bc(w.title) and not w.isSheetHidden]
             if not tabs:
                 return []
             got = ss.values_batch_get([f"'{t}'!A1:J" for t in tabs]).get("valueRanges", [])
